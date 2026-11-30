@@ -1,0 +1,50 @@
+# A storyboard for tomo-reveal.  Every line is optional; anything left out
+# keeps its default (see `tomo-reveal movie --help`) or is taken from the
+# session.  Command-line options override this file.
+
+title = "Tomogram with segmentations"
+
+# --- movie
+# preset = "hd"          # draft | standard | hd | 4k: sets the four lines below and quality
+fps = 25
+width = 1920
+height = 1080
+supersample = 3
+quality = "high"         # low | fair | medium | good | high | higher | highest
+# bitrate = 8000         # target kbit/s, instead of quality
+# round_trip = true      # append the frames in reverse, for a seamless loop
+# frame_format = "png"   # keep frames as png (smaller on disk) instead of ppm
+
+# --- act 1: slice through the tomogram
+axis = "z"
+sweep = "through"        # through: first > last > rest; bounce: rest > last > first > rest; once
+sweep_seconds = 10
+# first_plane = 40       # default: the whole displayed range
+# last_plane = 260
+# rest_plane = 150       # where the slice stays while the layers appear
+intro_view = "top"       # camera while slicing: session, a preset, or "TILT,TURN" degrees
+final_view = "session"   # camera for the reveal: session | top | bottom | high | oblique |
+                         # oblique-left | oblique-right | low | front | side | "TILT,TURN"
+fly_seconds = 2.5
+
+# --- act 3: the layers
+fade_seconds = 2
+hold_seconds = 1
+
+# --- act 4
+outro = "spin"           # spin | rock | none
+outro_seconds = 10
+
+# --- what is what.  Without these, the tomogram is the largest density
+# volume and every other displayed model is a layer, in model-number order.
+# tomogram = "#1"
+#
+# [[layer]]
+# models = "#2"
+# name = "Membranes"       # default: the model's name
+# color = "#e69f00"        # default: the model's colour, left untouched
+# opacity = 0.8            # default: the model's opacity
+#
+# [[layer]]
+# models = "#3,4"          # several models can fade in as one layer
+# name = "Ribosomes"

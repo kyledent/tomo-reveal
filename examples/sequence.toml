@@ -1,0 +1,73 @@
+# A storyboard with an explicit sequence.  The easy way to get one for your
+# own scene is to let the tool write it and then edit:
+#
+#     tomo-reveal movie --session scene.cxs -o reveal.mp4 --dry-run --write-storyboard reveal.toml
+#
+# This one assumes a scene whose layers are called "Membranes" and "Particles"
+# and a tomogram at least 96 planes deep (for instance `tomo-reveal phantom`).
+
+fps = 25
+width = 1280
+height = 720
+supersample = 3
+title = "An edited sequence"
+
+# Layers are taken from the session unless listed here:
+# [[layer]]
+# name = "Membranes"
+# models = "#2"
+
+[[step]]
+do = "view"              # start face-on to the slices, framed on the volume
+view = "top"
+fit = "tomogram"
+seconds = 0
+
+[[step]]
+do = "sweep"
+planes = [0, 95, 47]
+seconds = 8
+
+[[step]]
+do = "view"              # fly to a three-quarter view
+view = "oblique"
+seconds = 2
+
+[[step]]
+do = "reveal"
+layer = "Membranes"
+fade = 1.5
+hold = 1
+opacity = 0.6            # see through them
+
+[[step]]
+do = "reveal"
+layer = "Particles"
+fade = 1.5
+hold = 1
+
+[[step]]
+do = "sweep"             # slice through again with the segmentations showing
+name = "second sweep, layers on"
+planes = [47, 95, 0, 47]
+seconds = 8
+
+[[step]]
+do = "hide"              # take the membranes away again
+layer = "Membranes"
+fade = 1.5
+
+[[step]]
+do = "command"           # anything ChimeraX can do
+run = "lighting soft"
+seconds = 0.5
+
+[[step]]
+do = "view"
+view = "low"
+seconds = 2
+
+[[step]]
+do = "rock"
+degrees = 40
+seconds = 6

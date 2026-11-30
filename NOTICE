@@ -1,0 +1,8 @@
+tomo-reveal
+Copyright 2026 Diamond Light Source
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+tomo-reveal drives UCSF ChimeraX (https://www.cgl.ucsf.edu/chimerax/) through its
+command language and Python interface. ChimeraX is not part of this repository and
+is distributed by the Regents of the University of California under its own licence.

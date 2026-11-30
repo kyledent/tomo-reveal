@@ -1,0 +1,312 @@
+# tomo-reveal
+
+Introduce a tomogram and its segmentations as a movie, with UCSF ChimeraX:
+
+1. **slice** through the tomogram, one plane at a time, with nothing else shown;
+2. **fade in** each segmentation in turn, with a legend entry in its colour;
+3. **spin** (or rock) the finished scene;
+4. write the result as a **movie file**.
+
+It works on whatever is open. The tomogram is the volume that holds
+continuous density; every other displayed model is a layer to reveal: a binary
+mask volume, one class of a label volume, a surface, a marker set, an atomic
+model. Names, colours, opacities and the camera view are taken from the
+session, so the movie ends on the scene as you arranged it.
+
+## Requirements
+
+- UCSF ChimeraX. Developed and tested with 1.12 only; storyboard files in
+  TOML need a ChimeraX built on Python 3.11 or later. ChimeraX carries its own
+  ffmpeg, so nothing else is needed to encode.
+- Python 3.9+ for the command line. Recording needs only the standard
+  library; `split-labels` and `phantom` need `numpy` and `mrcfile`.
+
+```
+pip install -e .            # the tomo-reveal command
+pip install -e .[volumes]   # plus split-labels and phantom
+```
+
+## Three ways to use it
+
+### 1. Inside ChimeraX, on the session you have open
+
+```
+open /path/to/tomo-reveal/chimerax/tomoreveal_cmd.py
+tomoreveal ~/reveal.mp4 dryRun true        # print the storyboard, record nothing
+tomoreveal ~/reveal.mp4 title "My tomogram" sweepSeconds 10
+```
+
+The movie is recorded at the size of the graphics window unless `size W,H` is
+given (see *Headless or on screen* for sizes of another shape). To have the command in every ChimeraX, add the `open` line under
+*Favorites > Settings > Startup*. `usage tomoreveal` lists every option.
+
+### 2. From a saved session
+
+```
+tomo-reveal movie --session scene.cxs -o reveal.mp4
+```
+
+### 3. From files, with no session
+
+```
+tomo-reveal movie --tomogram tomo.mrc \
+    --seg Membranes=membranes.mrc --seg Ribosomes=ribosomes.mrc,color=#56b4e9 \
+    -o reveal.mp4 --title "My tomogram" --save-session scene.cxs
+
+tomo-reveal movie --tomogram tomo.mrc --labels labels.mrc \
+    --label-name 1=Membranes --label-name 2=Ribosomes -o reveal.mp4
+```
+
+`--seg` takes anything ChimeraX can open; mask volumes are shown as surfaces
+at level 0.5 (`,level=` changes it; `--seg-step 2` halves the surface
+resolution for large masks). `--save-session` keeps the scene so it can be
+adjusted by hand and re-recorded by route 1 or 2.
+
+To try it without data:
+
+```
+tomo-reveal phantom -o phantom/
+tomo-reveal movie --tomogram phantom/tomogram.mrc --labels phantom/labels.mrc -o phantom.mp4
+```
+
+To check a movie at a glance, `tomo-reveal sheet reveal.mp4 -o sheet.png`
+tiles evenly spaced frames into one image (needs `ffmpeg` on the PATH).
+
+## The storyboard
+
+`--dry-run` (or `dryRun true`) prints the plan without recording:
+
+```
+   0.00 s     12 frames  lead-in
+   0.48 s    200 frames  sweep z 0 > 95 > 47
+   8.48 s     50 frames  fly to final view
+  10.48 s     63 frames  reveal Membranes (#2)
+  13.00 s     63 frames  reveal Particles (#3)
+  15.52 s     63 frames  reveal Filament (#4)
+  18.04 s    200 frames  spin
+  26.04 s     25 frames  end hold
+  27.04 s    676 frames  total
+```
+
+Options can be given on the command line (`--sweep-seconds 10`), as ChimeraX
+keywords (`sweepSeconds 10`), or in a storyboard file
+(`--storyboard file.toml`; see [examples/storyboard.toml](examples/storyboard.toml)).
+Later sources override earlier ones: defaults, then the file, then the command.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `fps`, `width`, `height`, `supersample` | 25, 1280, 720, 3 | Frame rate, frame size (even numbers) and edge smoothing. See *Quality and encoding*. |
+| `axis` | `z` | The axis the slice moves along. |
+| `sweep` | `through` | `through`: first plane, last plane, back to the rest plane. `bounce`: rest, last, first, rest. `once`: first to last. |
+| `sweep_seconds` | 8 | Duration of the slicing. |
+| `first_plane`, `last_plane` | displayed range | Limits of the slicing. |
+| `rest_plane` | session's plane, else the middle | Where the slice stays while layers appear. |
+| `intro_view` | `session` (`top` from files) | Camera while slicing: `session` or a preset (below). If it differs from `final_view`, the camera flies there over `fly_seconds` once the slicing ends. |
+| `final_view` | `session` (`oblique` from files) | Camera for the reveal and the outro: `session` or a preset. |
+| `reveal` | `fade` | `fade` or `pop`. |
+| `fade_seconds`, `hold_seconds` | 1.5, 1 | Per layer. |
+| `outro` | `spin` | `spin` (360° about the vertical), `rock` (`rock_degrees`), `none`. |
+| `outro_seconds`, `end_hold_seconds`, `lead_in_seconds` | 8, 1, 0.5 | |
+| `title`, `legend`, `label_size` | none, on, height / 30 | The caption and the per-layer legend; `label_size` is the text height in movie pixels. |
+| `opaque_tomogram` | on | Draws the slice opaque, so a fading layer blends over it rather than hiding it. |
+
+### Quality and encoding
+
+| Option | Default | Meaning |
+|---|---|---|
+| `preset` | none | `draft`, `standard`, `hd` or `4k`: size, smoothing, frame rate and quality in one word (table below). Anything given with it overrides that part. |
+| `width`, `height` | 1280, 720 | Frame size in pixels. |
+| `supersample` | 3 | Each frame is rendered this many times larger in each direction and averaged: smoother edges, slower rendering. 1 is off. |
+| `fps` | 25 | Frames per second. Times in the storyboard are seconds, so changing it does not change the movie's length. |
+| `quality` | `high` | `low`, `fair`, `medium`, `good`, `high`, `higher`, `highest`. Higher is a larger file. |
+| `bitrate` | none | A target bit rate in kbit/s, used instead of `quality`. It is a target, not a cap. |
+| `format` | from the suffix | `h264` (.mp4), `vp8` (.webm), `theora` (.ogv), `mov`, `avi`, `wmv`, `apng` (animated .png). A suffix that does not match the format is refused. |
+| `round_trip` | off | Appends the frames in reverse, so the movie loops without a jump. |
+| `frame_format` | `ppm` | How frames are kept on disk until encoding: `ppm` (fastest, largest), `png` (lossless, smaller), `jpeg` (smallest, lossy). |
+| `frames_dir` | the temp directory | Where those frames are kept. |
+
+| Preset | Size | Supersample | fps | Quality |
+|---|---|---|---|---|
+| `draft` | 640×360 | 1 | 15 | medium |
+| `standard` | 1280×720 | 3 | 25 | high |
+| `hd` | 1920×1080 | 3 | 30 | higher |
+| `4k` | 3840×2160 | 2 | 30 | highest |
+
+```
+tomo-reveal movie --session scene.cxs -o check.mp4 --preset draft        # quick look
+tomo-reveal movie --session scene.cxs -o talk.mp4 --preset hd --quality highest
+tomo-reveal movie --session scene.cxs -o web.webm --preset standard --round-trip
+```
+
+`.mp4` (H.264, yuv420p) is the format that plays everywhere, including
+presentation software. Rendering time grows with the number of pixels times
+the square of `supersample`, so compose with `draft` and render once at the
+final preset.
+
+### Editing the sequence
+
+The options above are a short way of describing the usual sequence. For
+anything else, write the sequence out as a file, edit it, and record from it:
+
+```
+tomo-reveal movie --session scene.cxs -o reveal.mp4 --dry-run --write-storyboard reveal.toml
+# edit reveal.toml
+tomo-reveal movie --session scene.cxs -o reveal.mp4 --storyboard reveal.toml
+```
+
+Inside ChimeraX: `tomoreveal ~/reveal.mp4 dryRun true writeStoryboard ~/reveal.toml`,
+then `tomoreveal ~/reveal.mp4 storyboard ~/reveal.toml`.
+
+The file holds the movie settings, the layers by name, and one `[[step]]`
+table per step, in order. Steps can be reordered, repeated, deleted or added;
+the file lists the step kinds and their entries in its own comments.
+
+| `do` | Entries | |
+|---|---|---|
+| `hold` | `seconds` | Nothing changes. |
+| `sweep` | `planes`, `seconds`, `axis` | The slice moves through the listed planes at constant speed. |
+| `view` | `view`, `seconds`, `fit` | Move the camera to `session`, a preset or `"TILT,TURN"`; `seconds = 0` cuts. `fit = "tomogram"` frames the volume alone, `"all"` (the default) everything. |
+| `reveal` | `layer`, `fade`, `hold`, `opacity`, `legend` | Fade a layer in. |
+| `hide` | `layer`, `fade`, `hold` | Fade a layer out. |
+| `spin` | `degrees`, `seconds`, `axis` | |
+| `rock` | `degrees`, `seconds`, `axis` | |
+| `command` | `run`, `seconds` | Any ChimeraX command, or a list of them, then `seconds` of frames. |
+
+All times are seconds. Every layer starts hidden. Any step may carry a `name`,
+shown in the storyboard listing. For example, to slice through a second time
+with the segmentations showing and then take one of them away:
+
+```toml
+[[step]]
+do = "sweep"
+name = "second sweep, layers on"
+planes = [150, 299, 0, 150]
+seconds = 10
+
+[[step]]
+do = "hide"
+layer = "Membranes"
+fade = 1.5
+```
+
+When a file has `[[step]]` tables they are the whole sequence, and the options
+that describe the acts (`sweep`, `intro_view`, `outro` and so on) have no
+effect. A mistake in a step is refused before anything is recorded, with the
+step number and what is allowed there. See
+[examples/sequence.toml](examples/sequence.toml).
+
+### Camera presets
+
+`intro_view` and `final_view` take `session` (keep the camera the session
+has), one of the presets, or two angles `"TILT,TURN"` in degrees. Presets are
+measured from looking straight down the sweep axis, face-on to the slices:
+tilt leans the scene back, turn then swings it about the vertical. Each preset
+is fitted to the frame automatically.
+
+| Preset | Tilt, turn | |
+|---|---|---|
+| `top` | 0, 0 | Face-on to the slices. |
+| `bottom` | 180, 0 | Face-on from behind. |
+| `high` | 30, 20 | Slightly tilted. |
+| `oblique` | 55, 20 | Three-quarter view. |
+| `oblique-left` | 55, -20 | The same, swung the other way. |
+| `oblique-right` | 55, 60 | Swung further round. |
+| `low` | 75, 20 | Near edge-on. |
+| `front` | 90, 0 | Edge-on. |
+| `side` | 90, 90 | Edge-on from the side. |
+
+```
+tomo-reveal movie --session scene.cxs -o reveal.mp4 --intro-view top --final-view low
+tomoreveal ~/reveal.mp4 introView top finalView 40,-35
+```
+
+A storyboard file can also say what is what, when the automatic choice is not
+the one you want:
+
+```toml
+tomogram = "#1"
+
+[[layer]]
+models = "#3,4"        # several models fade in as one layer
+name = "Ribosomes"
+color = "#56b4e9"      # recolours the models; leave out to keep their colour
+opacity = 0.8
+```
+
+## How the session is read
+
+- **Tomogram**: the largest volume whose values are not a small set of
+  integers. Name it (`tomogram #1`, `--tomogram-model '#1'`) if that is wrong.
+- **Layers**: every other displayed top-level model, in model-number order.
+  Hidden models are left out unless `includeHidden true` / `--include-hidden`.
+- **Label volumes** (integer values, 3 to 64 of them) are split into one mask
+  per value; the label volume itself is hidden. `tomo-reveal split-labels`
+  does the same split to files.
+- **Slicing range**: the tomogram's displayed region. If the session shows a
+  single plane, the whole axis is swept and that plane is where the slice
+  comes to rest.
+- 2D labels and colour keys are never layers.
+
+Afterwards the view is restored and the legend is removed; the tomogram is
+left on its rest plane.
+
+## The command script
+
+The whole movie is a flat list of ordinary ChimeraX commands. `--emit-cxc
+file.cxc` (or `cxc file.cxc`) writes it, so a movie can be inspected, edited
+by hand and replayed in a ChimeraX that does not have this tool:
+
+```
+open scene.cxs
+open reveal.cxc
+```
+
+A script refers to models by number, so it belongs to the session it was
+written for. Layers made by splitting a label volume exist only after the
+split; use `split-labels` first if the script is to stand alone.
+
+## Headless or on screen
+
+`tomo-reveal movie` runs ChimeraX headless (`--nogui --offscreen`) by default.
+That works without a display, but ChimeraX then renders in software, which is
+slow for large surfaces. `--gui` records in a ChimeraX window using the
+graphics hardware.
+
+The movie does not have to be the size or shape of the window. A desktop
+window is left as it is; when its shape differs from the movie's, ChimeraX
+keeps the horizontal field of view and crops or extends the frame vertically.
+The legend and the `top` intro view are placed to allow for that. A view you
+composed yourself is recorded with the same horizontal extent you see, so in
+a movie wider than the window its top and bottom edges are cut: give the
+window roughly the movie's shape, or leave `size` out to record the window
+as it is.
+
+## Disk space while recording
+
+ChimeraX writes every frame as an uncompressed image before encoding: about
+2.7 MB per 1280×720 frame and 6 MB per 1920×1080 frame, so a 30 s movie needs
+2 to 5 GB. They go to the system temp directory and are removed after
+encoding. Point them elsewhere with `--frames-dir DIR` (`framesDir DIR`) or by
+setting `TMPDIR` before starting ChimeraX.
+
+## Limits
+
+- Transparency during a fade is ChimeraX's single-layer blending: where two
+  fading surfaces overlap, the nearer one wins.
+- The top view assumes the tomogram is not rotated relative to the scene.
+- One tomogram per movie.
+
+## Tests
+
+```
+pip install -e .[test]
+pytest
+```
+
+The tests cover the storyboard compiler, the command line and the volume
+helpers; they do not start ChimeraX.
+
+## Licence
+
+Apache-2.0, © Diamond Light Source. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+ChimeraX is a separate program under its own licence.
