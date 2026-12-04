@@ -449,3 +449,27 @@ def test_title_contrasts_with_the_background():
 
     assert " color white " in title(None) and " color white " in title((0.0, 0.0, 0.1))
     assert " color black " in title((1.0, 1.0, 1.0)) and " color black " in title((0.9, 0.9, 0.6))
+
+
+def test_file_names_stay_out_of_the_legend_unless_asked():
+    from tomoreveal.storyboard import looks_like_file_name
+
+    assert all(looks_like_file_name(n) for n in ("membranes.mrc", "3.rec", "map.MRC.gz", "a b.em"))
+    assert not any(looks_like_file_name(n) for n in ("Membranes", "class 2", "v1.2", ".mrc", "label 3"))
+
+    s = scene(2)
+    s.layers[0].name, s.layers[1].name = "membranes.mrc", "Ribosomes"
+
+    def legend(**options):
+        cmds = compile_storyboard(s, Options().updated(**options), "o.mp4").commands()
+        return [c for c in cmds if c.startswith("2dlabels text")]
+
+    assert len(legend()) == 1 and '"Ribosomes"' in legend()[0]
+    assert len(legend(legend_filenames=True)) == 2
+    assert legend(legend=False, legend_filenames=True) == []
+    # a step that asks for its entry gets it, file name or not
+    steps = [{"do": "sweep", "planes": [0, 49], "seconds": 1},
+             {"do": "reveal", "layer": "membranes.mrc", "legend": True}]
+    cmds = compile_storyboard(s, Options(), "o.mp4", steps=steps).commands()
+    assert any('2dlabels text "membranes.mrc"' in c for c in cmds)
+    assert "legend_filenames = false" in compile_storyboard(s, Options(), "o.mp4").toml()

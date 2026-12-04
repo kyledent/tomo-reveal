@@ -62,6 +62,12 @@ PRESETS = {
     "4k": dict(width=3840, height=2160, supersample=2, fps=30, quality="highest"),
 }
 
+#: Suffixes that mark a layer name as a file name (a model is named after the
+#: file it was opened from until someone renames it).
+FILE_SUFFIXES = frozenset(
+    "mrc mrcs rec map ccp4 em st ali hdf h5 hdf5 tif tiff nrrd am vtk zarr n5 cmap "
+    "mod cmm star tbl stl obj ply glb gltf pdb cif mmcif ent mol2 sdf gz bz2 xz zst".split())
+
 SESSION_VIEW = "tomoreveal_session"
 STEP_KINDS = ("hold", "sweep", "view", "reveal", "hide", "spin", "rock", "command")
 
@@ -166,6 +172,7 @@ class Options:
     opaque_tomogram: bool = True  # draw the slice opaque so fading layers blend over it
 
     legend: bool = True  # legend entry per layer
+    legend_filenames: bool = False  # also list layers whose name is only a file name
     title: str = ""  # caption shown for the whole movie
     label_size: Optional[int] = None  # legend text height in movie pixels; default height / 30
 
@@ -317,6 +324,12 @@ def sweep_planes(waypoints: Sequence[int], frames: int) -> List[int]:
                 break
             d -= leg
     return planes
+
+
+def looks_like_file_name(name: str) -> bool:
+    """True for "membranes.mrc" or "map.mrc.gz"; False for "Membranes" or "class 2"."""
+    stem, dot, suffix = name.strip().rpartition(".")
+    return bool(dot and stem) and suffix.lower() in FILE_SUFFIXES
 
 
 def view_angles(view: str) -> Optional[Tuple[float, float]]:
@@ -580,7 +593,8 @@ def storyboard_toml(scene: Scene, options: Options, steps: Sequence[dict]) -> st
             out.append(f"{key} = {_toml_value(getattr(o, key))}")
     out += ["", "# --- caption and legend",
             f"title = {_toml_value(o.title)}",
-            f"legend = {_toml_value(o.legend)}"]
+            f"legend = {_toml_value(o.legend)}",
+            f"legend_filenames = {_toml_value(o.legend_filenames)}"]
     if o.label_size:
         out.append(f"label_size = {o.label_size}")
     else:
@@ -816,7 +830,8 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
             if kind == "reveal":
                 cmds += alpha_commands(layer, 0.0 if fade else top)
                 cmds.append(f"show {layer.spec} models")
-                if step.get("legend", o.legend) and layer.spec not in in_legend:
+                listed = o.legend and (o.legend_filenames or not looks_like_file_name(layer.name))
+                if step.get("legend", listed) and layer.spec not in in_legend:
                     in_legend.add(layer.spec)
                     y -= line
                     cmds.append(

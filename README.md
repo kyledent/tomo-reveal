@@ -108,6 +108,7 @@ Later sources override earlier ones: defaults, then the file, then the command.
 | `outro` | `spin` | `spin` (360° about the vertical), `rock` (`rock_degrees`), `none`. |
 | `outro_seconds`, `end_hold_seconds`, `lead_in_seconds` | 8, 1, 0.5 | |
 | `title`, `legend`, `label_size` | none, on, height / 30 | The caption and the per-layer legend; `label_size` is the text height in movie pixels. |
+| `legend_filenames` | off | A layer still named after its file (`membranes.mrc`) gets no legend entry; turn this on to list those too. Rename the model, or give the layer a `name`, to have it listed under a proper name. |
 | `opaque_tomogram` | on | Draws the slice opaque, so a fading layer blends over it rather than hiding it. |
 
 ### Quality and encoding
