@@ -473,3 +473,43 @@ def test_file_names_stay_out_of_the_legend_unless_asked():
     cmds = compile_storyboard(s, Options(), "o.mp4", steps=steps).commands()
     assert any('2dlabels text "membranes.mrc"' in c for c in cmds)
     assert "legend_filenames = false" in compile_storyboard(s, Options(), "o.mp4").toml()
+
+
+def test_scalebar_text_and_commands():
+    from tomoreveal.storyboard import scalebar_commands, scalebar_text
+
+    assert scalebar_text(200, 1.0) == "200 px"  # voxel size 1: uncalibrated
+    assert scalebar_text(200, 13.6) == "20 nm" and scalebar_text(50, 2.0) == "50 Å"
+    assert scalebar_text(20000, 13.6) == "2 µm" and scalebar_text(500, None) == "50 nm"
+
+    s = scene()
+    assert scalebar_commands(s) == ([], [])  # the session has no bar and none was asked for
+    assert scalebar_commands(s, "none") == ([], [])
+    place, hide = scalebar_commands(s, "500", size=20)
+    assert place == ['tomoscalebar #1 length 500 color white size 20 label "50 nm"']
+    assert hide == ["tomoscalebar #1 hide true"]
+    s.scalebar, s.tomogram.voxel = 200.0, 1.0
+    assert scalebar_commands(s)[0] == ['tomoscalebar #1 length 200 color white size 16 label "200 px"']
+    assert scalebar_commands(s, label="100 nm", color="black")[0] == [
+        'tomoscalebar #1 length 200 color black size 16 label "100 nm"']
+    assert scalebar_commands(s, label="none")[0] == ["tomoscalebar #1 length 200 color white size 16"]
+    assert scalebar_commands(s, "none") == (["scalebar off"], [])
+    for bad in ("long", "-5", "0"):
+        with pytest.raises(StoryboardError):
+            scalebar_commands(s, bad)
+
+
+def test_scalebar_is_placed_per_view_and_hidden_while_the_camera_travels():
+    s = scene()
+    s.scalebar = 200.0
+    cmds = compile_storyboard(s, Options().updated(intro_view="top", final_view="oblique"),
+                              "o.mp4").commands()
+    place = [i for i, c in enumerate(cmds) if c.startswith("tomoscalebar #1 length 200")]
+    hide = [i for i, c in enumerate(cmds) if c == "tomoscalebar #1 hide true"]
+    record = next(i for i, c in enumerate(cmds) if c.startswith("movie record"))
+    fly = next(i for i, c in enumerate(cmds) if re.fullmatch(r"view tomoreveal_view\d+ \d+", c))
+    assert place[0] == record - 1  # placed for the opening view, before the first frame
+    assert len(hide) == 1 and hide[0] == fly - 1 and place[1] == fly + 2  # off, fly, wait, on
+    none = compile_storyboard(scene(), Options(), "o.mp4").commands()
+    assert not any("scalebar" in c for c in none)
+    assert 'scalebar = "auto"' in compile_storyboard(s, Options(), "o.mp4").toml()

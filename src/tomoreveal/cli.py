@@ -127,6 +127,8 @@ def build_views_job(args) -> dict:
         "views": views, "columns": args.columns, "width": args.width, "height": args.height,
         "supersample": args.supersample, "axis": args.axis, "rest_plane": args.rest_plane,
         "fit": args.fit, "label_size": args.label_size, "tiles_dir": _abs(args.tiles_dir),
+        "scalebar": args.scalebar, "scalebar_label": args.scalebar_label,
+        "scalebar_color": args.scalebar_color,
     }
     return job
 
@@ -227,7 +229,7 @@ def cmd_shrink(args) -> int:
         best = share.shrink(
             args.movie, args.out, limit, format=args.format or "",
             max_width=args.max_width, min_width=args.min_width, max_fps=args.max_fps,
-            min_fps=args.min_fps, colors=args.colors, quality=args.quality,
+            min_fps=args.min_fps, colors=args.colors, quality=args.quality, trim=args.trim,
             log=(lambda line: print(line, file=sys.stderr)) if args.verbose else None)
     except share.ShareError as e:
         raise SystemExit(f"tomo-reveal: {e}")
@@ -298,6 +300,10 @@ def main(argv=None) -> int:
                      help="frame everything shown, or the tomogram alone")
     out.add_argument("--label-size", type=int, default=0, help="caption size in pixels (0: automatic)")
     out.add_argument("--tiles-dir", metavar="DIR", help="also keep the single stills here")
+    out.add_argument("--scalebar", default="auto",
+                     help="scale bar: auto (the session's, if any), none, or a length in scene units")
+    out.add_argument("--scalebar-label", default="", help='text beside the bar; "none" for no text')
+    out.add_argument("--scalebar-color", default="white")
     out.add_argument("--storyboard", help="storyboard file: only its tomogram and [[layer]] "
                                           "entries are used")
     out.add_argument("--emit-cxc", metavar="FILE", help="also write the ChimeraX command script")
@@ -338,6 +344,8 @@ def main(argv=None) -> int:
     k.add_argument("--min-fps", type=float, default=5.0, help="lowest frame rate tried")
     k.add_argument("--colors", type=int, default=256, help="palette size for animated PNG and GIF")
     k.add_argument("--quality", type=int, default=70, help="WebP quality, 0-100")
+    k.add_argument("--trim", action=argparse.BooleanOptionalAction, default=True,
+                   help="cut off plain margins left and right of the picture")
     k.add_argument("-v", "--verbose", action="store_true", help="list each encoding tried")
     k.set_defaults(func=cmd_shrink)
 

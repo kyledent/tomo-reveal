@@ -88,15 +88,78 @@ def ladder(width: int, fps: float, max_width: int = 640, min_width: int = 160,
     return out
 
 
+def side_margins(rows: Sequence[bytes], tolerance: int = 14) -> Optional[Tuple[int, int]]:
+    """(left, right): the first and last column that holds anything but
+    background, over grey-scale ``rows`` of equal length from any number of
+    frames.  The background is the value the left and right edges agree on;
+    None when they do not (there is no plain margin to speak of) or when
+    every row is background."""
+    if not rows:
+        return None
+    width = len(rows[0])
+    edge = sorted(r[0] for r in rows) + sorted(r[-1] for r in rows)
+    background = sorted(edge)[len(edge) // 2]
+    off = sum(abs(v - background) > tolerance for v in edge)
+    if off > len(edge) // 20:  # the edges are not one plain colour
+        return None
+    plain = bytes(0 if abs(v - background) <= tolerance else 1 for v in range(256))
+    left, right = width, -1
+    for row in rows:
+        marks = row.translate(plain)
+        inner = marks.lstrip(b"\0")
+        if not inner:
+            continue
+        left = min(left, width - len(inner))
+        right = max(right, len(marks.rstrip(b"\0")) - 1)
+    return (left, right) if right >= left else None
+
+
+def crop_for(width: int, margins: Optional[Tuple[int, int]], sample_width: int,
+             keep: float = 0.03, worthwhile: float = 0.06) -> Optional[Tuple[int, int]]:
+    """(x, w) in movie pixels that trims plain side margins, keeping a border
+    of ``keep`` of the content's width on each side; None when that would
+    remove less than ``worthwhile`` of the frame."""
+    if margins is None:
+        return None
+    scale = width / sample_width
+    lo, hi = margins[0] * scale, (margins[1] + 1) * scale
+    border = keep * (hi - lo)
+    x = max(0, int(lo - border) // 2 * 2)
+    w = min(width - x, int(hi + border - x + 1) // 2 * 2)
+    if w < 2 or (width - w) < worthwhile * width:
+        return None
+    return x, w
+
+
+def measure_margins(source: str, width: int, height: int, sample_width: int = 320,
+                    sample_fps: float = 4.0, ffmpeg: str = "ffmpeg") -> Optional[Tuple[int, int]]:
+    """Side margins of ``source``, measured on small grey frames a few times a second."""
+    sw = min(sample_width, width)
+    sh = max(2, round(height * sw / width))
+    done = subprocess.run(
+        [ffmpeg, "-loglevel", "error", "-i", source, "-vf",
+         f"fps={sample_fps:g},scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"],
+        capture_output=True)
+    if done.returncode or not done.stdout:
+        return None
+    data = done.stdout
+    rows = [data[i:i + sw] for i in range(0, len(data) - sw + 1, sw)]
+    return side_margins(rows)
+
+
 def encode_command(source: str, output: str, format: str, setting: Setting,
-                   colors: int = 256, quality: int = 70, ffmpeg: str = "ffmpeg") -> List[str]:
-    """The ffmpeg command that writes ``source`` as a looping animation."""
+                   colors: int = 256, quality: int = 70, ffmpeg: str = "ffmpeg",
+                   crop: Optional[Tuple[int, int]] = None) -> List[str]:
+    """The ffmpeg command that writes ``source`` as a looping animation;
+    ``crop`` is (x, w), a band of columns to keep."""
     if not 2 <= colors <= 256:
         raise ShareError("colors must be between 2 and 256")
     if not 0 <= quality <= 100:
         raise ShareError("quality must be between 0 and 100")
     head = [ffmpeg, "-loglevel", "error", "-y", "-i", source]
     sized = f"fps={setting.fps:g},scale={setting.width}:-2:flags=lanczos"
+    if crop:
+        sized = f"crop={crop[1]}:ih:{crop[0]}:0," + sized
     if format == "webp":  # lossy, full colour
         return head + ["-vf", sized, "-an", "-c:v", "libwebp", "-q:v", str(quality),
                        "-loop", "0", "-f", "webp", output]
@@ -167,19 +230,29 @@ def probe(source: str, ffprobe: str = "ffprobe") -> Tuple[int, int, float, float
 
 def shrink(source: str, output: str, limit: int, format: str = "",
            max_width: int = 640, min_width: int = 160, max_fps: float = 15.0,
-           min_fps: float = 5.0, colors: int = 256, quality: int = 70,
+           min_fps: float = 5.0, colors: int = 256, quality: int = 70, trim: bool = True,
            log: Optional[Callable[[str], None]] = None,
            ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe") -> Fit:
-    """Write ``source`` as the best looping animation of at most ``limit`` bytes."""
+    """Write ``source`` as the best looping animation of at most ``limit`` bytes.
+
+    With ``trim``, plain margins left and right of the picture (the same
+    columns in every frame) are cut off first, so the bytes go to the subject.
+    """
     format = animation_format(output, format)
-    width, _height, fps, _seconds = probe(source, ffprobe)
-    settings = ladder(width, fps, max_width, min_width, max_fps, min_fps)
+    width, height, fps, _seconds = probe(source, ffprobe)
+    crop = None
+    if trim:
+        sample = min(320, width)
+        crop = crop_for(width, measure_margins(source, width, height, sample, ffmpeg=ffmpeg), sample)
+        if crop and log:
+            log(f"  trimmed to columns {crop[0]}..{crop[0] + crop[1] - 1} of {width}")
+    settings = ladder(crop[1] if crop else width, fps, max_width, min_width, max_fps, min_fps)
     folder = os.path.dirname(os.path.abspath(output))
     files = {}
 
     def sizes(setting: Setting) -> int:
         path = os.path.join(folder, f".{os.path.basename(output)}.{setting.width}x{setting.fps:g}.part")
-        done = subprocess.run(encode_command(source, path, format, setting, colors, quality, ffmpeg),
+        done = subprocess.run(encode_command(source, path, format, setting, colors, quality, ffmpeg, crop),
                               capture_output=True, text=True)
         if done.returncode:
             raise ShareError(f"ffmpeg failed: {done.stderr.strip()[-400:]}")

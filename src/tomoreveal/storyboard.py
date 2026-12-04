@@ -89,6 +89,7 @@ class Tomogram:
     size: Tuple[int, int, int]
     region: Optional[Tuple[int, int, int, int, int, int]] = None
     rest_plane: Optional[int] = None  # plane shown in the session, if a single plane
+    voxel: Optional[float] = None  # voxel size in scene units; exactly 1 means uncalibrated
 
     def full_region(self) -> Tuple[int, int, int, int, int, int]:
         if self.region is not None:
@@ -123,6 +124,7 @@ class Scene:
     tomogram: Tomogram
     layers: List[Layer] = field(default_factory=list)
     background: Optional[Tuple[float, float, float]] = None  # the view's r, g, b in 0..1
+    scalebar: Optional[float] = None  # length of the session's own scale bar, if it has one
 
     def text_color(self) -> str:
         """White on a dark background, black on a light one (unknown counts as dark)."""
@@ -173,6 +175,9 @@ class Options:
 
     legend: bool = True  # legend entry per layer
     legend_filenames: bool = False  # also list layers whose name is only a file name
+    scalebar: str = "auto"  # auto (the session's bar, if any) | none | a length in scene units
+    scalebar_label: str = ""  # text beside the bar; "" = its length, "none" = no text
+    scalebar_color: str = "white"
     title: str = ""  # caption shown for the whole movie
     label_size: Optional[int] = None  # legend text height in movie pixels; default height / 30
 
@@ -330,6 +335,49 @@ def looks_like_file_name(name: str) -> bool:
     """True for "membranes.mrc" or "map.mrc.gz"; False for "Membranes" or "class 2"."""
     stem, dot, suffix = name.strip().rpartition(".")
     return bool(dot and stem) and suffix.lower() in FILE_SUFFIXES
+
+
+def scalebar_text(length: float, voxel: Optional[float]) -> str:
+    """The bar's length in words.  Scene units are angstroms when the volume
+    is calibrated; a voxel size of exactly 1 means nobody set it, and the
+    length is then only a count of voxels."""
+    if voxel is not None and abs(voxel - 1.0) < 1e-9:
+        return f"{length:g} px"
+    if length >= 10000:
+        return f"{length / 10000:g} \u00b5m"
+    if length >= 100:
+        return f"{length / 10:g} nm"
+    return f"{length:g} \u00c5"
+
+
+def scalebar_commands(scene: Scene, scalebar="auto", label: str = "", color: str = "white",
+                      size: int = 16) -> Tuple[List[str], List[str]]:
+    """(place, hide): the commands that put the scale bar, with its length
+    written above it in bold, in the bottom right corner of the tomogram as
+    it is seen now, and those that hide it while the camera moves.  Both are
+    empty when there is no bar.  ``tomoscalebar`` is this package's command:
+    where the corner is on screen is only known once the view is set."""
+    tomo = scene.tomogram
+    wanted = str(scalebar).strip().lower()
+    if wanted in ("none", "off", "false"):
+        return (["scalebar off"] if scene.scalebar else []), []
+    if wanted == "auto":
+        length = scene.scalebar
+        if not length:
+            return [], []
+    else:
+        try:
+            length = float(wanted)
+        except ValueError:
+            raise StoryboardError(
+                f"scalebar must be auto, none or a length, not {scalebar!r}") from None
+        if length <= 0:
+            raise StoryboardError("the scale bar's length must be positive")
+    text = "" if label.strip().lower() == "none" else (label or scalebar_text(length, tomo.voxel))
+    place = f"tomoscalebar {tomo.spec} length {length:g} color {color} size {size}"
+    if text:
+        place += f" label {_quote(text)}"
+    return [place], [f"tomoscalebar {tomo.spec} hide true"]
 
 
 def view_angles(view: str) -> Optional[Tuple[float, float]]:
@@ -594,7 +642,12 @@ def storyboard_toml(scene: Scene, options: Options, steps: Sequence[dict]) -> st
     out += ["", "# --- caption and legend",
             f"title = {_toml_value(o.title)}",
             f"legend = {_toml_value(o.legend)}",
-            f"legend_filenames = {_toml_value(o.legend_filenames)}"]
+            f"legend_filenames = {_toml_value(o.legend_filenames)}",
+            f"scalebar = {_toml_value(str(o.scalebar))}"
+            "   # auto | none | a length in scene units",
+            f"scalebar_label = {_toml_value(o.scalebar_label)}"
+            '   # "" = the length, "none" = no text',
+            f"scalebar_color = {_toml_value(o.scalebar_color)}"]
     if o.label_size:
         out.append(f"label_size = {o.label_size}")
     else:
@@ -769,6 +822,9 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
         )
         y -= 0.4 * line
 
+    bar_place, bar_hide = scalebar_commands(scene, o.scalebar, o.scalebar_label,
+                                            o.scalebar_color, title_px)
+
     # ---- second pass: the steps.  Anything before the first frame is setup.
     acts: List[Act] = []
     current = {first_plane[0]: first_plane[1]}
@@ -781,6 +837,7 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
             setup.extend(cmds)  # e.g. a starting view: no frames, so part of the setup
             return
         if not recording:
+            setup.extend(bar_place)  # for the view the movie opens on
             setup.append(
                 f"movie record size {o.width},{o.height} supersample {o.supersample}"
                 + (f" format {o.frame_format}" if o.frame_format != "ppm" else "")
@@ -815,10 +872,12 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
         elif kind == "view":
             saved = view_name(step, n)
             name = f"view {step.get('view', 'session')}"
-            if frames:
-                cmds += [f"view {saved} {frames}", f"wait {frames}"]
+            if frames:  # the bar belongs to one view: off while the camera travels
+                cmds += bar_hide + [f"view {saved} {frames}", f"wait {frames}"] + bar_place
             else:
                 cmds.append(f"view {saved}")
+                if recording:
+                    cmds += bar_place
         elif kind in ("reveal", "hide"):
             layer = find_layer(layers, step.get("layer"), n)
             name = f"{kind} {layer.name} ({layer.spec})"

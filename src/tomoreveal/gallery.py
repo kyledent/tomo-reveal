@@ -24,6 +24,7 @@ from .storyboard import (
     _quote,
     _sweep_range,
     region_command,
+    scalebar_commands,
     view_angles,
     view_commands,
     volume_box,
@@ -76,7 +77,8 @@ def compile_gallery(scene: Scene, views: Sequence[str], tiles_dir: str,
                     width: int = 640, height: int = 360, supersample: int = 3,
                     axis: str = "z", rest_plane: Optional[int] = None,
                     fit: str = "all", opaque_tomogram: bool = True,
-                    window: Optional[Tuple[int, int]] = None) -> Gallery:
+                    window: Optional[Tuple[int, int]] = None, scalebar="auto",
+                    scalebar_label: str = "", scalebar_color: str = "white") -> Gallery:
     """Commands that save one ``width`` x ``height`` still per view into
     ``tiles_dir``.
 
@@ -135,10 +137,14 @@ def compile_gallery(scene: Scene, views: Sequence[str], tiles_dir: str,
         cmds += view_commands(view, axis, tomo.spec if fit == "tomogram" else "", shown, names[view])
     cmds.append(region_command(tomo, axis, rest))
 
+    bar_place, _ = scalebar_commands(
+        scene, scalebar, scalebar_label, scalebar_color,
+        size=max(1, round((max(8, height // 30) + 4) * win_w / width)))
     cmds.append("# --- one still per view")
     for n, view in enumerate(views, 1):
         path = os.path.join(tiles_dir, f"{n:02d}_{re.sub(r'[^A-Za-z0-9.+-]+', '_', view)}.png")
         cmds.append(f"view {names[view]}")
+        cmds += bar_place
         cmds.append(f"save {_quote(path)} width {width} height {height} "
                     f"supersample {supersample} transparentBackground false")
         out.tiles.append((view, path))

@@ -106,3 +106,48 @@ def test_shrink_a_real_movie(tmp_path, suffix):
 def test_cli_refuses_a_missing_movie(tmp_path):
     with pytest.raises(SystemExit):
         cli.main(["shrink", str(tmp_path / "none.mp4"), "-o", str(tmp_path / "a.png")])
+
+
+def test_side_margins_and_crop():
+    from tomoreveal.share import crop_for, side_margins
+
+    def row(left, right, width=100, bg=250, fg=60):
+        return bytes([bg] * left + [fg] * (right - left + 1) + [bg] * (width - right - 1))
+
+    rows = [row(30, 60), row(25, 70), bytes([250]) * 100, bytes([252, 248] * 50)]
+    assert side_margins(rows) == (25, 70)  # the union over rows; near-background is background
+    assert side_margins([bytes([250]) * 100]) is None  # nothing but background
+    assert side_margins([bytes(range(100))] * 4) is None  # edges are not one plain colour
+    # 100 sample columns of a 1000-pixel movie: columns 250..709, plus a 3% border each side
+    assert crop_for(1000, (25, 70), 100) == (236, 488)
+    assert crop_for(1000, (2, 97), 100) is None  # under 6% to gain: leave it alone
+    assert crop_for(1000, None, 100) is None
+
+
+def test_crop_goes_first_in_the_filter_chain():
+    cmd = encode_command("in.mp4", "out.png", "apng", Setting(200, 8), crop=(236, 488))
+    assert cmd[cmd.index("-filter_complex") + 1].startswith("crop=488:ih:236:0,fps=8,scale=200")
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg")
+def test_shrink_trims_plain_side_margins(tmp_path):
+    import subprocess
+
+    movie = tmp_path / "in.mp4"  # a 240-wide picture centred on a white 640 x 360 frame
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=240x300:rate=10:duration=1", "-vf",
+                    "pad=640:360:200:30:white", "-pix_fmt", "yuv420p", str(movie)], check=True)
+    out = tmp_path / "out.png"
+    lines = []
+    shrink(str(movie), str(out), 10 ** 9, log=lines.append)
+    assert any("trimmed to columns" in line for line in lines)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-f", "apng", "-show_entries",
+                            "stream=width,height", "-of", "csv=p=0", str(out)],
+                           capture_output=True, text=True).stdout.strip()
+    w, h = (int(v) for v in probe.split(",")[:2])
+    assert 240 <= w <= 270 and h == 360  # only the sides are cut
+    shrink(str(movie), str(out), 10 ** 9, trim=False)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-f", "apng", "-show_entries",
+                            "stream=width", "-of", "csv=p=0", str(out)],
+                           capture_output=True, text=True).stdout.strip()
+    assert int(probe.split(",")[0]) == 640

@@ -141,7 +141,102 @@ def _tomogram(volume) -> Tomogram:
     if len(planes) == 1:
         rest = int(ijk_min[planes[0]])
     return Tomogram(spec=_spec(volume), size=tuple(int(n) for n in volume.data.size),
-                    region=region, rest_plane=rest)
+                    region=region, rest_plane=rest, voxel=float(volume.data.step[0]))
+
+
+SCALEBAR_LABEL = "tomoreveal_scalebar"
+
+
+def _scalebar_model(session):
+    for m in session.models.list():
+        label = getattr(m, "label", None)
+        if label is not None and getattr(label, "scalebar_width", None):
+            return m
+    return None
+
+
+def session_scalebar(session) -> Optional[float]:
+    """Length of the session's scale bar in scene units, or None."""
+    m = _scalebar_model(session)
+    return float(m.label.scalebar_width) if m is not None else None
+
+
+def place_scalebar(session, tomogram, length=None, label="", color="white", size=16,
+                   thickness=None, inset=0.14, hide=False):
+    """Put the scale bar in the bottom right corner of ``tomogram`` as the
+    camera sees it now, with ``label`` in bold above it.
+
+    The corner is found by projecting the corners of the displayed region to
+    the window; the one furthest right and down is taken, and the bar is moved
+    in from it towards the middle so that it lies over the volume.  The bar is
+    a flat overlay: it is right for this view only, and is re-placed (or
+    hidden with ``hide``) whenever the camera moves.
+    """
+    from itertools import product
+
+    from chimerax.core.commands import run
+
+    from chimerax.label.label2d import find_label
+
+    if hide:
+        for name in ("scalebar", SCALEBAR_LABEL):
+            if find_label(session, name) is not None:
+                run(session, f"2dlabels {name} visibility false", log=False)
+        return
+    if length is None:
+        length = session_scalebar(session)
+        if length is None:
+            raise StoryboardError("give the scale bar a length: there is none in the session")
+    view = session.main_view
+    w, h = view.window_size
+    ijk_min, ijk_max, _ = tomogram.region
+    points = []
+    # scene -> clip coordinates, then the perspective divide (View.win_coord leaves it out)
+    camera = view.camera
+    project = camera.position.inverse().opengl_matrix() @ camera.projection_matrix(
+        view.near_far_distances(camera, None), None, view.window_size)
+    for corner in product(*[(ijk_min[a], ijk_max[a]) for a in range(3)]):
+        xyz = tomogram.scene_position * tomogram.data.ijk_to_xyz(corner)
+        cx_, cy_, _cz, cw = (float(v) for v in (list(xyz) + [1.0]) @ project)
+        if cw > 0:  # in front of the camera
+            points.append(((cx_ / cw + 1) * w / 2, (cy_ / cw + 1) * h / 2))  # pixels, y up
+    if not points:
+        raise StoryboardError("the tomogram is not in view")
+    cx = sum(p[0] for p in points) / len(points)
+    cy = sum(p[1] for p in points) / len(points)
+    px, py = max(points, key=lambda p: p[0] - p[1])  # furthest right and down
+    ax, ay = px + inset * (cx - px), py + inset * (cy - py)
+    thick = thickness or max(3, round(0.4 * size))
+    bar_px = length / view.pixel_size()
+    x0 = min(max(ax - bar_px, 0.01 * w), max(0.01 * w, 0.99 * w - bar_px))
+    y0 = min(max(ay, 0.02 * h), 0.9 * h)
+    run(session, f"scalebar {length:g} xpos {x0 / w:.4f} ypos {y0 / h:.4f} "
+                 f"color {color} thickness {thick}", log=False)
+    run(session, "2dlabels scalebar visibility true", log=False)
+    if label:
+        text_px = 0.6 * size * len(label)  # an estimate: bold text, centred over the bar
+        lx = (x0 + (bar_px - text_px) / 2) / w
+        ly = (y0 + thick + 0.35 * size) / h
+        head = (f"2dlabels {SCALEBAR_LABEL}" if find_label(session, SCALEBAR_LABEL) is not None
+                else f"2dlabels create {SCALEBAR_LABEL}")
+        run(session, f'{head} text "{label}" color {color} size {size} bold true '
+                     f"xpos {min(max(lx, 0.0), 0.98):.4f} ypos {ly:.4f} visibility true",
+            log=False)
+
+
+def tomoscalebar(session, tomogram, length=None, label="", color="white", size=16,
+                 thickness=None, hide=False):
+    """tomoscalebar #1 [length 200] [label "200 nm"] [color white] [size 16] [hide true]"""
+    from chimerax.core.errors import UserError
+
+    volumes = [m for m in tomogram if _is_volume(m)]
+    if len(volumes) != 1:
+        raise UserError("tomoscalebar needs exactly one volume")
+    try:
+        place_scalebar(session, volumes[0], length=length, label=label, color=color,
+                       size=size, thickness=thickness, hide=hide)
+    except StoryboardError as e:
+        raise UserError(str(e))
 
 
 def show_mask_as_surface(session, volume, color: str, level: float = 0.5, step: int = 1) -> None:
@@ -269,7 +364,8 @@ def inspect_session(session, tomogram=None, layers: Optional[List[dict]] = None,
     if not result:
         raise StoryboardError("nothing to reveal: no displayed models other than the tomogram")
     background = tuple(float(c) for c in session.main_view.background_color[:3])
-    return Scene(tomogram=_tomogram(tomo), layers=result, background=background)
+    return Scene(tomogram=_tomogram(tomo), layers=result, background=background,
+                 scalebar=session_scalebar(session))
 
 
 # ---------------------------------------------------------------------------
@@ -373,6 +469,7 @@ def make_movie(session, output: str, cxc: Optional[str] = None,
     """
     from chimerax.core.commands import run
 
+    register_command(session.logger)  # the storyboard uses tomoscalebar
     board = plan_movie(session, output, **kw)
     session.logger.info("tomoreveal storyboard:\n" + board.summary())
     if cxc:
@@ -414,7 +511,8 @@ def make_gallery(session, output: str, views=None, columns: int = 0,
                  tiles_dir: Optional[str] = None, cxc: Optional[str] = None,
                  dry_run: bool = False, tomogram=None, layers=None,
                  storyboard: Optional[str] = None, include_hidden: bool = False,
-                 label_names=None):
+                 label_names=None, scalebar="auto", scalebar_label: str = "",
+                 scalebar_color: str = "white"):
     """Save a gallery of camera views of the open session to the image ``output``.
 
     ``views`` is a list of ``session``, preset names or ``"TILT,TURN"``; without
@@ -428,6 +526,7 @@ def make_gallery(session, output: str, views=None, columns: int = 0,
 
     from . import gallery as g
 
+    register_command(session.logger)  # the gallery uses tomoscalebar
     output = os.path.abspath(os.path.expanduser(output))
     g.check_image_name(output)
     if storyboard:
@@ -445,7 +544,9 @@ def make_gallery(session, output: str, views=None, columns: int = 0,
         board = g.compile_gallery(scene, views or g.default_views(), tiles_dir or temp,
                                   width=width, height=height, supersample=supersample,
                                   axis=axis, rest_plane=rest_plane, fit=fit,
-                                  opaque_tomogram=opaque_tomogram, window=window)
+                                  opaque_tomogram=opaque_tomogram, window=window,
+                                  scalebar=scalebar, scalebar_label=scalebar_label,
+                                  scalebar_color=scalebar_color)
         if cxc:
             with open(os.path.expanduser(cxc), "w") as f:
                 f.write(board.cxc())
@@ -510,7 +611,15 @@ def tomoviews(session, output, tomogram=None, views=None, storyboard=None, cxc=N
         raise UserError(str(e))
 
 
+_registered = False
+
+
 def register_command(logger) -> None:
+    """Add the ``tomoreveal``, ``tomoviews`` and ``tomoscalebar`` commands (once)."""
+    global _registered
+    if _registered:
+        return
+    _registered = True
     from dataclasses import fields
 
     from chimerax.core.commands import (
@@ -556,9 +665,19 @@ def register_command(logger) -> None:
             ("size", Int2Arg), ("supersample", IntArg), ("axis", EnumOf(tuple(sb.AXES))),
             ("rest_plane", IntArg), ("fit", EnumOf(FITS)), ("opaque_tomogram", BoolArg),
             ("label_size", IntArg), ("tiles_dir", SaveFolderNameArg),
+            ("scalebar", StringArg), ("scalebar_label", StringArg),
+            ("scalebar_color", StringArg),
             ("storyboard", OpenFileNameArg), ("cxc", SaveFileNameArg),
             ("dry_run", BoolArg), ("include_hidden", BoolArg),
         ],
         synopsis="save a gallery of camera views of a tomogram and its segmentations",
     )
     register("tomoviews", views_desc, tomoviews, logger=logger)
+
+    bar_desc = CmdDesc(
+        required=[("tomogram", ModelsArg)],
+        keyword=[("length", FloatArg), ("label", StringArg), ("color", StringArg),
+                 ("size", IntArg), ("thickness", IntArg), ("hide", BoolArg)],
+        synopsis="put a labelled scale bar in the bottom right corner of a tomogram",
+    )
+    register("tomoscalebar", bar_desc, tomoscalebar, logger=logger)

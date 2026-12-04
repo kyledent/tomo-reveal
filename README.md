@@ -109,6 +109,7 @@ Later sources override earlier ones: defaults, then the file, then the command.
 | `outro_seconds`, `end_hold_seconds`, `lead_in_seconds` | 8, 1, 0.5 | |
 | `title`, `legend`, `label_size` | none, on, height / 30 | The caption and the per-layer legend; `label_size` is the text height in movie pixels. |
 | `legend_filenames` | off | A layer still named after its file (`membranes.mrc`) gets no legend entry; turn this on to list those too. Rename the model, or give the layer a `name`, to have it listed under a proper name. |
+| `scalebar`, `scalebar_label`, `scalebar_color` | `auto`, the length, `white` | A scale bar in the bottom right corner of the tomogram, with its length in bold above it. `auto` takes over the session's own scale bar if it has one (and draws none otherwise); a number is a length in scene units; `none` removes it. The label is the length in nm, Å or µm, or in `px` when the volume's voxel size is exactly 1 (not calibrated): give `scalebar_label "100 nm"` to say what it really is, or `none` for a bare bar. |
 | `opaque_tomogram` | on | Draws the slice opaque, so a fading layer blends over it rather than hiding it. |
 
 ### Quality and encoding
@@ -162,7 +163,9 @@ the largest setting whose file fits; five or six trial encodings find it. The
 movie's length and content are not changed, so a short movie comes out larger
 and smoother than a long one: for a given limit, record less. If even the
 smallest setting is too big the file is still written and the command exits
-1. Animated PNG and GIF use one palette of up to `--colors` (256) chosen from
+1. Plain margins left and right of the picture (columns that are background
+in every frame) are cut off first, so a square volume in a 16:9 movie comes
+out near square and larger; `--no-trim` keeps the full frame. Animated PNG and GIF use one palette of up to `--colors` (256) chosen from
 the movie; WebP is lossy (`--quality`) and about half the size for the same
 frames, but fewer programs show it. Needs ffmpeg.
 
@@ -330,6 +333,16 @@ ChimeraX writes every frame as an uncompressed image before encoding: about
 2 to 5 GB. They go to the system temp directory and are removed after
 encoding. Point them elsewhere with `--frames-dir DIR` (`framesDir DIR`) or by
 setting `TMPDIR` before starting ChimeraX.
+
+## The scale bar
+
+The bar is a flat overlay, so it is true for one camera position: it is
+placed for the view the movie opens on, hidden while the camera flies to
+another view and placed again there, at the corner of the tomogram that is
+furthest right and down on screen. It does not follow a spin or a rock. In a
+perspective view its length holds at the depth of the centre of rotation.
+`tomoscalebar #1 length 200 label "200 nm"` does the same by hand; a command
+script (`.cxc`) that contains it needs `tomoreveal_cmd.py` opened first.
 
 ## Limits
 
