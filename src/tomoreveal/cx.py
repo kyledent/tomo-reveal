@@ -1,4 +1,4 @@
-# Copyright (c) 2026, Diamond Light Source
+# Copyright (c) 2026, Kyle Dent
 # SPDX-License-Identifier: Apache-2.0
 """The ChimeraX side: describe the open session, run the storyboard.
 
@@ -566,6 +566,18 @@ def make_gallery(session, output: str, views=None, columns: int = 0,
 # the commands
 
 
+def _one_volume(models) -> str:
+    """The spec of the one volume among ``models``.  A model spec such as #3
+    also matches the volume's own surface and image submodels, so those are
+    set aside before counting."""
+    from chimerax.core.errors import UserError
+
+    volumes = [m for m in models if _is_volume(m)]
+    if len(volumes) != 1:
+        raise UserError(f"tomogram must name exactly one volume; it names {len(volumes)}")
+    return _spec(volumes[0])
+
+
 def tomoreveal(session, output, tomogram=None, storyboard=None, cxc=None,
                write_storyboard=None, dry_run=False,
                include_hidden=False, keep_labels=False, size=None, **options):
@@ -577,9 +589,7 @@ def tomoreveal(session, output, tomogram=None, storyboard=None, cxc=None,
     if size is not None:
         options["width"], options["height"] = size
     if tomogram is not None:
-        if len(tomogram) != 1:
-            raise StoryboardError("tomogram must be exactly one model")
-        tomogram = _spec(tomogram[0])
+        tomogram = _one_volume(tomogram)
     from chimerax.core.errors import UserError
 
     try:
@@ -597,9 +607,7 @@ def tomoviews(session, output, tomogram=None, views=None, storyboard=None, cxc=N
     if size is not None:
         options["width"], options["height"] = size
     if tomogram is not None:
-        if len(tomogram) != 1:
-            raise StoryboardError("tomogram must be exactly one model")
-        tomogram = _spec(tomogram[0])
+        tomogram = _one_volume(tomogram)
     from chimerax.core.errors import UserError
 
     try:

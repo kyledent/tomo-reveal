@@ -1,4 +1,4 @@
-# Copyright (c) 2026, Diamond Light Source
+# Copyright (c) 2026, Kyle Dent
 # SPDX-License-Identifier: Apache-2.0
 """Volume helpers that run outside ChimeraX (numpy + mrcfile):
 

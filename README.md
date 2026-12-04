@@ -3,7 +3,8 @@
 Introduce a tomogram and its segmentations as a movie, with UCSF ChimeraX:
 
 1. **slice** through the tomogram, one plane at a time, with nothing else shown;
-2. **fade in** each segmentation in turn, with a legend entry in its colour;
+2. **fade in** each segmentation in turn, after the slicing or while the slice
+   moves back, with a legend entry in its colour;
 3. **spin** (or rock) the finished scene;
 4. write the result as a **movie file**.
 
@@ -25,6 +26,62 @@ session, so the movie ends on the scene as you arranged it.
 pip install -e .            # the tomo-reveal command
 pip install -e .[volumes]   # plus split-labels and phantom
 ```
+
+## Quick start: a movie from your own session
+
+Nothing to install beyond ChimeraX. Get the code, open your session, and type
+three commands on the ChimeraX command line.
+
+```
+git clone https://github.com/kyledent/tomo-reveal.git
+```
+
+(or *Code > Download ZIP* on the repository page, and unpack it). Then, in
+ChimeraX, with the session that holds the tomogram and its segmentations open:
+
+```
+open /path/to/tomo-reveal/chimerax/tomoreveal_cmd.py
+tomoreveal ~/reveal.mp4 preset hd dryRun true
+tomoreveal ~/reveal.mp4 preset hd
+```
+
+The first line adds the `tomoreveal` command for this ChimeraX run. The second
+records nothing: it prints the planned sequence in the Log, so you can check
+which volume was taken as the tomogram and which models as the layers. The
+third records `~/reveal.mp4` at 1920 x 1080; leave the ChimeraX window open
+and unobscured until the Log says the movie was written.
+
+If the wrong volume was taken as the tomogram, name it: `tomogram #5`. This is
+needed when the segmentations are stored as volumes of the same size as the
+tomogram.
+
+### Recipe: layers fade in as the slice retreats, then the scene tilts
+
+```
+tomoreveal ~/reveal.mp4 tomogram #5 preset hd revealWhen retreat introView top finalView low sweepSeconds 3.3 retreatSeconds 6 fadeSeconds 3.5 flySeconds 1.8 leadInSeconds 0.3 outro none endHoldSeconds 1.5
+```
+
+Face-on to the slices, the slice runs through the volume (2 s), then moves
+back to its resting plane over 6 s while the segmentations fade in, each over
+3.5 s and overlapping the next; the camera then tilts to the `low` view over
+1.8 s and holds for 1.5 s. About 11.5 s in all.
+
+| To change | Edit |
+|---|---|
+| The final camera | `finalView`: `top`, `high`, `oblique`, `oblique-left`, `oblique-right`, `low`, `front`, `side`, or two angles such as `60,15` (see *Camera presets*) |
+| How gradual the fade is | `fadeSeconds` (each layer) and `retreatSeconds` (the whole retreat) |
+| How fast the tilt is | `flySeconds` |
+| The forward pass | `sweepSeconds`: the forward pass takes the share of it that its distance is of the whole there-and-back |
+| A spin at the end | `outro spin outroSeconds 8` |
+| Size and quality | `preset draft` (640 x 360, quick look), `standard`, `hd`, `4k`; `quality highest` |
+| A caption | `title "My tomogram"` |
+| Names beside the layers | rename the models (`rename #3 Membranes`); a model still named after its file is not listed |
+| A scale bar | `scalebar auto scalebarLabel "200 nm"` |
+
+The frames are kept uncompressed in the system's temporary folder while
+recording (about 2 GB for this recipe at `hd`); `framesDir /some/big/disk`
+puts them elsewhere. `writeStoryboard ~/reveal.toml` writes the sequence as a
+file you can edit step by step and play back with `storyboard ~/reveal.toml`.
 
 ## Three ways to use it
 
@@ -366,5 +423,5 @@ ChimeraX (one test runs ffmpeg, if it is installed).
 
 ## Licence
 
-Apache-2.0, © Diamond Light Source. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache-2.0, © Kyle Dent. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 ChimeraX is a separate program under its own licence.

@@ -1,4 +1,4 @@
-# Copyright (c) 2026, Diamond Light Source
+# Copyright (c) 2026, Kyle Dent
 # SPDX-License-Identifier: Apache-2.0
 """Shrink a movie into a looping animation that fits a file size.
 

@@ -1,4 +1,4 @@
-# Copyright (c) 2026, Diamond Light Source
+# Copyright (c) 2026, Kyle Dent
 # SPDX-License-Identifier: Apache-2.0
 """Open this file in ChimeraX to add the ``tomoreveal`` and ``tomoviews`` commands:
 
