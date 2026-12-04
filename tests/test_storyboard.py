@@ -483,17 +483,18 @@ def test_scalebar_text_and_commands():
     assert scalebar_text(20000, 13.6) == "2 µm" and scalebar_text(500, None) == "50 nm"
 
     s = scene()
-    assert scalebar_commands(s) == ([], [])  # the session has no bar and none was asked for
-    assert scalebar_commands(s, "none") == ([], [])
+    assert scalebar_commands(s) == ([], [])  # off by default
+    assert scalebar_commands(s, "auto") == ([], [])  # the session has no bar of its own
     place, hide = scalebar_commands(s, "500", size=20)
     assert place == ['tomoscalebar #1 length 500 color white size 20 label "50 nm"']
     assert hide == ["tomoscalebar #1 hide true"]
     s.scalebar, s.tomogram.voxel = 200.0, 1.0
-    assert scalebar_commands(s)[0] == ['tomoscalebar #1 length 200 color white size 16 label "200 px"']
-    assert scalebar_commands(s, label="100 nm", color="black")[0] == [
+    assert scalebar_commands(s) == (["2dlabels scalebar visibility false"], [])  # off by default
+    assert scalebar_commands(s, "auto")[0] == ['tomoscalebar #1 length 200 color white size 16 label "200 px"']
+    assert scalebar_commands(s, "auto", label="100 nm", color="black")[0] == [
         'tomoscalebar #1 length 200 color black size 16 label "100 nm"']
-    assert scalebar_commands(s, label="none")[0] == ["tomoscalebar #1 length 200 color white size 16"]
-    assert scalebar_commands(s, "none") == (["scalebar off"], [])
+    assert scalebar_commands(s, "auto", label="none")[0] == ["tomoscalebar #1 length 200 color white size 16"]
+    assert scalebar_commands(s, "none") == (["2dlabels scalebar visibility false"], [])
     for bad in ("long", "-5", "0"):
         with pytest.raises(StoryboardError):
             scalebar_commands(s, bad)
@@ -502,7 +503,8 @@ def test_scalebar_text_and_commands():
 def test_scalebar_is_placed_per_view_and_hidden_while_the_camera_travels():
     s = scene()
     s.scalebar = 200.0
-    cmds = compile_storyboard(s, Options().updated(intro_view="top", final_view="oblique"),
+    cmds = compile_storyboard(s, Options().updated(intro_view="top", final_view="oblique",
+                                                   scalebar="auto"),
                               "o.mp4").commands()
     place = [i for i, c in enumerate(cmds) if c.startswith("tomoscalebar #1 length 200")]
     hide = [i for i, c in enumerate(cmds) if c == "tomoscalebar #1 hide true"]
@@ -512,4 +514,8 @@ def test_scalebar_is_placed_per_view_and_hidden_while_the_camera_travels():
     assert len(hide) == 1 and hide[0] == fly - 1 and place[1] == fly + 2  # off, fly, wait, on
     none = compile_storyboard(scene(), Options(), "o.mp4").commands()
     assert not any("scalebar" in c for c in none)
-    assert 'scalebar = "auto"' in compile_storyboard(s, Options(), "o.mp4").toml()
+    off = compile_storyboard(s, Options(), "o.mp4")  # default: the session's bar is removed
+    hides = [c for c in off.commands() if c == "2dlabels scalebar visibility false"]
+    assert len(hides) == 1 and off.commands()[-1] == "2dlabels scalebar visibility true"
+    assert not any("tomoscalebar" in c for c in off.commands())
+    assert 'scalebar = "none"' in off.toml()

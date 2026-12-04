@@ -69,6 +69,9 @@ FILE_SUFFIXES = frozenset(
     "mod cmm star tbl stl obj ply glb gltf pdb cif mmcif ent mol2 sdf gz bz2 xz zst".split())
 
 SESSION_VIEW = "tomoreveal_session"
+#: hide / show again the scale bar a session came with
+SCALEBAR_HIDE = "2dlabels scalebar visibility false"
+SCALEBAR_SHOW = "2dlabels scalebar visibility true"
 STEP_KINDS = ("hold", "sweep", "view", "reveal", "hide", "spin", "rock", "command")
 
 
@@ -175,7 +178,7 @@ class Options:
 
     legend: bool = True  # legend entry per layer
     legend_filenames: bool = False  # also list layers whose name is only a file name
-    scalebar: str = "auto"  # auto (the session's bar, if any) | none | a length in scene units
+    scalebar: str = "none"  # none | auto (the session's bar, if any) | a length in scene units
     scalebar_label: str = ""  # text beside the bar; "" = its length, "none" = no text
     scalebar_color: str = "white"
     title: str = ""  # caption shown for the whole movie
@@ -350,17 +353,18 @@ def scalebar_text(length: float, voxel: Optional[float]) -> str:
     return f"{length:g} \u00c5"
 
 
-def scalebar_commands(scene: Scene, scalebar="auto", label: str = "", color: str = "white",
+def scalebar_commands(scene: Scene, scalebar="none", label: str = "", color: str = "white",
                       size: int = 16) -> Tuple[List[str], List[str]]:
     """(place, hide): the commands that put the scale bar, with its length
     written above it in bold, in the bottom right corner of the tomogram as
     it is seen now, and those that hide it while the camera moves.  Both are
-    empty when there is no bar.  ``tomoscalebar`` is this package's command:
+    empty when there is no bar; with the bar off, ``place`` is
+    ``[SCALEBAR_HIDE]`` if the session has a bar of its own to put away.  ``tomoscalebar`` is this package's command:
     where the corner is on screen is only known once the view is set."""
     tomo = scene.tomogram
     wanted = str(scalebar).strip().lower()
     if wanted in ("none", "off", "false"):
-        return (["scalebar off"] if scene.scalebar else []), []
+        return ([SCALEBAR_HIDE] if scene.scalebar else []), []
     if wanted == "auto":
         length = scene.scalebar
         if not length:
@@ -644,7 +648,7 @@ def storyboard_toml(scene: Scene, options: Options, steps: Sequence[dict]) -> st
             f"legend = {_toml_value(o.legend)}",
             f"legend_filenames = {_toml_value(o.legend_filenames)}",
             f"scalebar = {_toml_value(str(o.scalebar))}"
-            "   # auto | none | a length in scene units",
+            "   # none | auto (the session's own) | a length in scene units",
             f"scalebar_label = {_toml_value(o.scalebar_label)}"
             '   # "" = the length, "none" = no text',
             f"scalebar_color = {_toml_value(o.scalebar_color)}"]
@@ -824,6 +828,10 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
 
     bar_place, bar_hide = scalebar_commands(scene, o.scalebar, o.scalebar_label,
                                             o.scalebar_color, title_px)
+    bar_put_away = bar_place == [SCALEBAR_HIDE]
+    if bar_put_away:  # once, and shown again when the movie is done
+        setup.append(SCALEBAR_HIDE)
+        bar_place = []
 
     # ---- second pass: the steps.  Anything before the first frame is setup.
     acts: List[Act] = []
@@ -939,6 +947,6 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
         + (f"bitrate {o.bitrate}" if o.bitrate else f"quality {o.quality}")
         + (" roundTrip true" if o.round_trip else "") + " wait true",
         f"view {SESSION_VIEW}",
-    ]
+    ] + ([SCALEBAR_SHOW] if bar_put_away else [])
     return Storyboard(setup=setup, acts=acts, finish=finish, fps=o.fps,
                       steps=steps, scene=scene, options=o)

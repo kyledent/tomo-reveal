@@ -109,7 +109,7 @@ Later sources override earlier ones: defaults, then the file, then the command.
 | `outro_seconds`, `end_hold_seconds`, `lead_in_seconds` | 8, 1, 0.5 | |
 | `title`, `legend`, `label_size` | none, on, height / 30 | The caption and the per-layer legend; `label_size` is the text height in movie pixels. |
 | `legend_filenames` | off | A layer still named after its file (`membranes.mrc`) gets no legend entry; turn this on to list those too. Rename the model, or give the layer a `name`, to have it listed under a proper name. |
-| `scalebar`, `scalebar_label`, `scalebar_color` | `auto`, the length, `white` | A scale bar in the bottom right corner of the tomogram, with its length in bold above it. `auto` takes over the session's own scale bar if it has one (and draws none otherwise); a number is a length in scene units; `none` removes it. The label is the length in nm, Å or µm, or in `px` when the volume's voxel size is exactly 1 (not calibrated): give `scalebar_label "100 nm"` to say what it really is, or `none` for a bare bar. |
+| `scalebar`, `scalebar_label`, `scalebar_color` | `none`, the length, `white` | No scale bar by default: one that the session has is hidden for the recording and shown again afterwards. `auto` keeps the session's own bar; a number is a length in scene units. Either way the bar is put in the bottom right corner of the tomogram, with its length in bold above it. The label is the length in nm, Å or µm, or in `px` when the volume's voxel size is exactly 1 (not calibrated): give `scalebar_label "100 nm"` to say what it really is, or `none` for a bare bar. |
 | `opaque_tomogram` | on | Draws the slice opaque, so a fading layer blends over it rather than hiding it. |
 
 ### Quality and encoding
@@ -336,7 +336,7 @@ setting `TMPDIR` before starting ChimeraX.
 
 ## The scale bar
 
-The bar is a flat overlay, so it is true for one camera position: it is
+Off unless asked for (`scalebar auto` or a length). The bar is a flat overlay, so it is true for one camera position: it is
 placed for the view the movie opens on, hidden while the camera flies to
 another view and placed again there, at the corner of the tomogram that is
 furthest right and down on screen. It does not follow a spin or a rock. In a

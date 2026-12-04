@@ -511,7 +511,7 @@ def make_gallery(session, output: str, views=None, columns: int = 0,
                  tiles_dir: Optional[str] = None, cxc: Optional[str] = None,
                  dry_run: bool = False, tomogram=None, layers=None,
                  storyboard: Optional[str] = None, include_hidden: bool = False,
-                 label_names=None, scalebar="auto", scalebar_label: str = "",
+                 label_names=None, scalebar="none", scalebar_label: str = "",
                  scalebar_color: str = "white"):
     """Save a gallery of camera views of the open session to the image ``output``.
 

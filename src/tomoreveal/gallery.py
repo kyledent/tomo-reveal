@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
 from .storyboard import (
+    SCALEBAR_HIDE,
+    SCALEBAR_SHOW,
     SESSION_VIEW,
     VIEW_PRESETS,
     Options,
@@ -77,7 +79,7 @@ def compile_gallery(scene: Scene, views: Sequence[str], tiles_dir: str,
                     width: int = 640, height: int = 360, supersample: int = 3,
                     axis: str = "z", rest_plane: Optional[int] = None,
                     fit: str = "all", opaque_tomogram: bool = True,
-                    window: Optional[Tuple[int, int]] = None, scalebar="auto",
+                    window: Optional[Tuple[int, int]] = None, scalebar="none",
                     scalebar_label: str = "", scalebar_color: str = "white") -> Gallery:
     """Commands that save one ``width`` x ``height`` still per view into
     ``tiles_dir``.
@@ -140,6 +142,10 @@ def compile_gallery(scene: Scene, views: Sequence[str], tiles_dir: str,
     bar_place, _ = scalebar_commands(
         scene, scalebar, scalebar_label, scalebar_color,
         size=max(1, round((max(8, height // 30) + 4) * win_w / width)))
+    put_away = bar_place == [SCALEBAR_HIDE]
+    if put_away:  # once, and shown again at the end
+        cmds.append(SCALEBAR_HIDE)
+        bar_place = []
     cmds.append("# --- one still per view")
     for n, view in enumerate(views, 1):
         path = os.path.join(tiles_dir, f"{n:02d}_{re.sub(r'[^A-Za-z0-9.+-]+', '_', view)}.png")
@@ -148,7 +154,7 @@ def compile_gallery(scene: Scene, views: Sequence[str], tiles_dir: str,
         cmds.append(f"save {_quote(path)} width {width} height {height} "
                     f"supersample {supersample} transparentBackground false")
         out.tiles.append((view, path))
-    cmds += ["# --- finish", f"view {SESSION_VIEW}"]
+    cmds += ["# --- finish", f"view {SESSION_VIEW}"] + ([SCALEBAR_SHOW] if put_away else [])
     return out
 
 

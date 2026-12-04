@@ -130,3 +130,16 @@ def test_views_job_defaults(tmp_path):
 def test_views_job_refuses(argv):
     with pytest.raises(SystemExit):
         views_job(*argv)
+
+
+def test_gallery_scale_bar_is_off_by_default():
+    s = scene()
+    s.scalebar = 200.0
+    off = compile_gallery(s, ["top", "oblique"], "/out").commands
+    assert off.count("2dlabels scalebar visibility false") == 1
+    assert off[-1] == "2dlabels scalebar visibility true"
+    assert not any(c.startswith("tomoscalebar") for c in off)
+    on = compile_gallery(s, ["top", "oblique"], "/out", scalebar="auto").commands
+    assert len([c for c in on if c.startswith("tomoscalebar #1 length 200")]) == 2  # one per view
+    plain = compile_gallery(scene(), ["top"], "/out").commands
+    assert not any("scalebar" in c for c in plain)

@@ -300,8 +300,8 @@ def main(argv=None) -> int:
                      help="frame everything shown, or the tomogram alone")
     out.add_argument("--label-size", type=int, default=0, help="caption size in pixels (0: automatic)")
     out.add_argument("--tiles-dir", metavar="DIR", help="also keep the single stills here")
-    out.add_argument("--scalebar", default="auto",
-                     help="scale bar: auto (the session's, if any), none, or a length in scene units")
+    out.add_argument("--scalebar", default="none",
+                     help="scale bar: none, auto (the session's own, labelled), or a length in scene units")
     out.add_argument("--scalebar-label", default="", help='text beside the bar; "none" for no text')
     out.add_argument("--scalebar-color", default="white")
     out.add_argument("--storyboard", help="storyboard file: only its tomogram and [[layer]] "
