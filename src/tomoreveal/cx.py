@@ -643,7 +643,7 @@ def register_command(logger) -> None:
             arg = EnumOf(enums[f.name])
         elif f.type in ("int", "Optional[int]"):
             arg = IntArg
-        elif f.type == "float":
+        elif f.type in ("float", "Optional[float]"):
             arg = FloatArg
         elif f.type == "bool":
             arg = BoolArg

@@ -104,7 +104,8 @@ Later sources override earlier ones: defaults, then the file, then the command.
 | `intro_view` | `session` (`top` from files) | Camera while slicing: `session` or a preset (below). If it differs from `final_view`, the camera flies there over `fly_seconds` once the slicing ends. |
 | `final_view` | `session` (`oblique` from files) | Camera for the reveal and the outro: `session` or a preset. |
 | `reveal` | `fade` | `fade` or `pop`. |
-| `reveal_when` | `after` | `after`: the layers appear one by one once the slicing is over. `retreat`: they fade in while the slice moves back to its resting plane, one after another, sharing that leg of the sweep (`fade_seconds` and `hold_seconds` then play no part). |
+| `reveal_when` | `after` | `after`: the layers appear one by one once the slicing is over. `retreat`: they fade in while the slice moves back to its resting plane. Each takes `fade_seconds`, and the starts are spread so that the last fade ends as the slice comes to rest; a fade longer than a layer's share of the retreat overlaps the next one. |
+| `retreat_seconds` | the slice's own speed | How long the retreat takes. Lengthen it, with `fade_seconds`, for a more gradual fade: `--retreat-seconds 6 --fade-seconds 4`. |
 | `fade_seconds`, `hold_seconds` | 1.5, 1 | Per layer. |
 | `outro` | `spin` | `spin` (360° about the vertical), `rock` (`rock_degrees`), `none`. |
 | `outro_seconds`, `end_hold_seconds`, `lead_in_seconds` | 8, 1, 0.5 | |
@@ -191,7 +192,7 @@ the file lists the step kinds and their entries in its own comments.
 | `do` | Entries | |
 |---|---|---|
 | `hold` | `seconds` | Nothing changes. |
-| `sweep` | `planes`, `seconds`, `axis`, `reveal`, `fade`, `legend` | The slice moves through the listed planes at constant speed. With `reveal = ["A", "B"]` those layers fade in meanwhile, each starting an equal share of the sweep after the one before; `fade` is the seconds each takes (default: its share; 0 pops). |
+| `sweep` | `planes`, `seconds`, `axis`, `reveal`, `fade`, `legend` | The slice moves through the listed planes at constant speed. With `reveal = ["A", "B"]` those layers fade in meanwhile, with the starts spread so that the last fade ends with the sweep; `fade` is the seconds each takes (default: an equal share, so they follow one another; longer overlaps; 0 pops). |
 | `view` | `view`, `seconds`, `fit` | Move the camera to `session`, a preset or `"TILT,TURN"`; `seconds = 0` cuts. `fit = "tomogram"` frames the volume alone, `"all"` (the default) everything. |
 | `reveal` | `layer`, `fade`, `hold`, `opacity`, `legend` | Fade a layer in. |
 | `hide` | `layer`, `fade`, `hold` | Fade a layer out. |

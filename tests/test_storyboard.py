@@ -541,8 +541,9 @@ def test_reveal_while_the_slice_retreats():
     body = retreat.commands
     shows = [i for i, c in enumerate(body) if c.startswith("show ")]
     assert [body[i] for i in shows] == ["show #2 models", "show #3 models"]
-    # the second layer starts half way through the retreat, and both end fully opaque
-    assert waited(body[:shows[1]]) == 10
+    # each fade takes fade_seconds (15 frames of the 20), so the second starts 5 frames in
+    # and overlaps the first; both end fully opaque as the slice comes to rest
+    assert waited(body[:shows[1]]) == 5
     assert body[shows[0] - 1] == "volume #2 change surface transparency 1.000"
     last = {spec: [c for c in body if c.startswith(f"volume {spec} change")][-1] for spec in ("#2", "#3")}
     assert all(c.endswith("transparency 0.000") for c in last.values())
@@ -570,3 +571,30 @@ def test_retreat_variants():
     with pytest.raises(StoryboardError):  # a sweep cannot reveal a layer that does not exist
         compile_storyboard(s, Options(), "o.mp4", steps=[
             {"do": "sweep", "planes": [0, 9], "seconds": 1, "reveal": ["nothing"]}])
+
+
+def test_gradual_fade_slower_retreat_and_overlap():
+    s = scene(3)
+    o = Options().updated(reveal_when="retreat", sweep_seconds=6, retreat_seconds=8, fade_seconds=4,
+                          lead_in_seconds=0, outro="none", end_hold_seconds=0, fps=10)
+    sweeps = [st for st in default_steps(s, o) if st["do"] == "sweep"]
+    assert sweeps[0]["seconds"] == pytest.approx(6 * 49 / 74)  # the forward leg is not changed
+    assert sweeps[1]["seconds"] == 8 and sweeps[1]["fade"] == 4
+    body = next(a for a in compile_storyboard(s, o, "o.mp4").acts if "fading in" in a.name).commands
+    shows = [i for i, c in enumerate(body) if c.startswith("show ")]
+    # 80 frames, 40-frame fades: starts at 0, 20 and 40, the last ending with the sweep
+    assert [waited(body[:i]) for i in shows] == [0, 20, 40]
+
+    def alphas(spec):
+        return [1 - float(c.rsplit(" ", 1)[1]) for c in body if c.startswith(f"volume {spec} change")]
+
+    for spec in ("#2", "#3", "#4"):
+        a = alphas(spec)
+        assert len(a) == 41 and a[0] == 0 and a[-1] == 1  # hidden, then 40 steps up
+        assert all(y >= x for x, y in zip(a, a[1:])) and max(y - x for x, y in zip(a, a[1:])) < 0.05
+    # a fade longer than the sweep is the whole sweep, all layers together
+    long = Options().updated(reveal_when="retreat", retreat_seconds=2, fade_seconds=30, fps=10,
+                             lead_in_seconds=0, outro="none", end_hold_seconds=0)
+    body = next(a for a in compile_storyboard(s, long, "o.mp4").acts if "fading in" in a.name).commands
+    shows = [i for i, c in enumerate(body) if c.startswith("show ")]
+    assert [waited(body[:i]) for i in shows] == [0, 0, 0]

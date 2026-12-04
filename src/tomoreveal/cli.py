@@ -41,7 +41,8 @@ def _add_option_arguments(parser: argparse.ArgumentParser) -> None:
             group.add_argument(flag, action=argparse.BooleanOptionalAction, default=None,
                                help=f"default {f.default}")
         else:
-            kind = {"int": int, "Optional[int]": int, "float": float}.get(f.type, str)
+            kind = {"int": int, "Optional[int]": int, "float": float,
+                    "Optional[float]": float}.get(f.type, str)
             group.add_argument(flag, type=kind, default=None, metavar=kind.__name__.upper(),
                                help=f"default {f.default!r}")
 

@@ -170,6 +170,7 @@ class Options:
 
     reveal: str = "fade"  # fade | pop
     reveal_when: str = "after"  # after (the slicing) | retreat (while the slice moves back)
+    retreat_seconds: Optional[float] = None  # how long the retreat takes; default: the slice's own speed
     fade_seconds: float = 1.5
     hold_seconds: float = 1.0  # pause after each layer
 
@@ -219,7 +220,8 @@ class Options:
         if self.supersample < 1:
             raise StoryboardError("supersample must be at least 1")
         for f in fields(self):
-            if f.name.endswith("_seconds") and getattr(self, f.name) < 0:
+            value = getattr(self, f.name)
+            if f.name.endswith("_seconds") and value is not None and value < 0:
                 raise StoryboardError(f"{f.name} must not be negative")
 
     def updated(self, **changes) -> "Options":
@@ -567,11 +569,12 @@ def default_steps(scene: Scene, options: Options) -> List[dict]:
         if k > 0:
             steps.append({"do": "sweep", "axis": o.axis, "planes": waypoints[:k + 1],
                           "seconds": max(sweep_seconds - back, 1.0 / o.fps)})
+        if o.retreat_seconds is not None:  # a slower retreat leaves room for a slower fade
+            back = o.retreat_seconds
         retreat = {"do": "sweep", "axis": o.axis, "planes": waypoints[k:k + 2],
                    "seconds": max(back, 1.0 / o.fps), "reveal": names,
+                   "fade": o.fade_seconds if o.reveal == "fade" else 0,
                    "name": "retreat, layers fading in"}
-        if o.reveal == "pop":
-            retreat["fade"] = 0
         steps.append(retreat)
     else:
         steps.append({"do": "sweep", "axis": o.axis, "planes": waypoints, "seconds": sweep_seconds})
@@ -910,10 +913,14 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
             fading = [find_layer(layers, w, n) for w in wanted]
             if fading:
                 name += f", {len(fading)} layer{'s' if len(fading) > 1 else ''} fading in"
-            # each layer starts an equal share of the sweep after the one before
-            starts = [round(i * frames / len(fading)) for i in range(len(fading))]
+            # Each layer fades for ``fade`` (by default an equal share of the sweep, so
+            # they follow one another).  The starts are spread evenly so that the last
+            # fade ends with the sweep: a fade longer than a share overlaps the next.
             share = max(1, frames // max(1, len(fading)))
             fade = share if "fade" not in step else n_frames(step["fade"], o.fps)
+            fade = min(fade, frames)
+            room = frames - fade
+            starts = [round(i * room / max(1, len(fading) - 1)) for i in range(len(fading))]
             pending = 0
             for f, plane in enumerate(sequence):
                 change = []
