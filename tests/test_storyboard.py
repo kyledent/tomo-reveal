@@ -519,3 +519,54 @@ def test_scalebar_is_placed_per_view_and_hidden_while_the_camera_travels():
     assert len(hides) == 1 and off.commands()[-1] == "2dlabels scalebar visibility true"
     assert not any("tomoscalebar" in c for c in off.commands())
     assert 'scalebar = "none"' in off.toml()
+
+
+def test_reveal_while_the_slice_retreats():
+    s = scene(2)
+    o = Options().updated(reveal_when="retreat", sweep_seconds=6, lead_in_seconds=0, outro="none",
+                          end_hold_seconds=0, fps=10)
+    steps = default_steps(s, o)
+    sweeps = [st for st in steps if st["do"] == "sweep"]
+    assert [st["planes"] for st in sweeps] == [[0, 49], [49, 24]]  # forward, then the retreat
+    assert "reveal" not in sweeps[0] and sweeps[1]["reveal"] == ["class 0", "class 1"]
+    # one speed throughout: the time is shared by distance (49 and 25 planes of 74)
+    assert sweeps[0]["seconds"] == pytest.approx(6 * 49 / 74) and sweeps[1]["seconds"] == pytest.approx(6 * 25 / 74)
+    assert not any(st["do"] == "reveal" for st in steps)
+
+    board = compile_storyboard(s, o, "o.mp4")
+    cmds = board.commands()
+    assert waited(cmds) == board.frames == 60
+    retreat = next(a for a in board.acts if "fading in" in a.name)
+    assert retreat.frames == 20
+    body = retreat.commands
+    shows = [i for i, c in enumerate(body) if c.startswith("show ")]
+    assert [body[i] for i in shows] == ["show #2 models", "show #3 models"]
+    # the second layer starts half way through the retreat, and both end fully opaque
+    assert waited(body[:shows[1]]) == 10
+    assert body[shows[0] - 1] == "volume #2 change surface transparency 1.000"
+    last = {spec: [c for c in body if c.startswith(f"volume {spec} change")][-1] for spec in ("#2", "#3")}
+    assert all(c.endswith("transparency 0.000") for c in last.values())
+    # the slice is still moving while they fade
+    regions = [c for c in body if c.startswith("volume #1 region")]
+    assert len(regions) >= 15 and regions[-1] == "volume #1 region 0,0,24,199,99,24"
+    assert 'reveal = ["class 0", "class 1"]' in board.toml() and 'reveal_when' not in board.toml().split("[[step]]")[1]
+
+
+def test_retreat_variants():
+    s = scene(2)
+    pop = default_steps(s, Options().updated(reveal_when="retreat", reveal="pop"))
+    assert next(st for st in pop if st.get("reveal"))["fade"] == 0
+    cmds = compile_storyboard(s, Options().updated(reveal_when="retreat", reveal="pop"), "o.mp4").commands()
+    assert "volume #2 change surface transparency 0.000" in cmds
+    assert not any("transparency 0.5" in c for c in cmds)  # no intermediate steps
+    once = default_steps(s, Options().updated(reveal_when="retreat", sweep="once"))
+    sweeps = [st for st in once if st["do"] == "sweep"]
+    assert len(sweeps) == 1 and sweeps[0]["reveal"]  # a single leg: reveal during it
+    still = Options().updated(reveal_when="retreat", sweep="once", first_plane=5, last_plane=5)
+    with pytest.raises(StoryboardError):
+        default_steps(s, still)
+    with pytest.raises(StoryboardError):
+        Options().updated(reveal_when="sometimes").validate()
+    with pytest.raises(StoryboardError):  # a sweep cannot reveal a layer that does not exist
+        compile_storyboard(s, Options(), "o.mp4", steps=[
+            {"do": "sweep", "planes": [0, 9], "seconds": 1, "reveal": ["nothing"]}])

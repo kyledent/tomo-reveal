@@ -41,6 +41,9 @@ VIEW_PRESETS = {
 INTRO_VIEWS = ("session",) + tuple(VIEW_PRESETS)  # or "TILT,TURN" in degrees
 OUTROS = ("spin", "rock", "none")
 REVEALS = ("fade", "pop")
+#: when the layers appear: after the slicing, or during its last leg, as the
+#: slice retreats to its resting plane
+REVEAL_WHENS = ("after", "retreat")
 LAYER_KINDS = ("volume", "object", "mixed")
 
 #: what the ``transparency`` command acts on for a non-volume layer: atoms,
@@ -166,6 +169,7 @@ class Options:
     fly_seconds: float = 2.0  # camera move from the intro view to the final view
 
     reveal: str = "fade"  # fade | pop
+    reveal_when: str = "after"  # after (the slicing) | retreat (while the slice moves back)
     fade_seconds: float = 1.5
     hold_seconds: float = 1.0  # pause after each layer
 
@@ -197,6 +201,7 @@ class Options:
         view_angles(self.final_view)
         choice("outro", OUTROS)
         choice("reveal", REVEALS)
+        choice("reveal_when", REVEAL_WHENS)
         choice("quality", QUALITIES)
         choice("frame_format", FRAME_FORMATS)
         if self.format:
@@ -520,7 +525,7 @@ def _sweep_range(tomo: Tomogram, o: Options) -> Tuple[int, int, int]:
 
 _STEP_KEYS = {
     "hold": {"seconds"},
-    "sweep": {"planes", "seconds", "axis"},
+    "sweep": {"planes", "seconds", "axis", "reveal", "fade", "legend"},
     "view": {"view", "seconds", "fit"},
     "reveal": {"layer", "fade", "hold", "opacity", "legend"},
     "hide": {"layer", "fade", "hold"},
@@ -548,12 +553,32 @@ def default_steps(scene: Scene, options: Options) -> List[dict]:
         steps.append({"do": "view", "view": o.final_view, "seconds": 0})
     if o.lead_in_seconds:
         steps.append({"do": "hold", "seconds": o.lead_in_seconds, "name": "lead-in"})
-    steps.append({"do": "sweep", "axis": o.axis, "planes": waypoints,
-                  "seconds": max(o.sweep_seconds, 1.0 / o.fps)})
+    sweep_seconds = max(o.sweep_seconds, 1.0 / o.fps)
+    names = [layer.name for layer in scene.layers]
+    if o.reveal_when == "retreat":
+        # the last leg that moves is the retreat; the time is shared by distance,
+        # so the slice keeps one speed through both steps
+        legs = [abs(b - a) for a, b in zip(waypoints, waypoints[1:])]
+        moving = [i for i, d in enumerate(legs) if d]
+        if not moving:
+            raise StoryboardError("the slice does not move, so there is no retreat to reveal during")
+        k = moving[-1]
+        back = sweep_seconds * legs[k] / sum(legs)
+        if k > 0:
+            steps.append({"do": "sweep", "axis": o.axis, "planes": waypoints[:k + 1],
+                          "seconds": max(sweep_seconds - back, 1.0 / o.fps)})
+        retreat = {"do": "sweep", "axis": o.axis, "planes": waypoints[k:k + 2],
+                   "seconds": max(back, 1.0 / o.fps), "reveal": names,
+                   "name": "retreat, layers fading in"}
+        if o.reveal == "pop":
+            retreat["fade"] = 0
+        steps.append(retreat)
+    else:
+        steps.append({"do": "sweep", "axis": o.axis, "planes": waypoints, "seconds": sweep_seconds})
     if fly:
         steps.append({"do": "view", "view": o.final_view,
                       "seconds": max(o.fly_seconds, 1.0 / o.fps), "name": "fly to final view"})
-    for layer in scene.layers:
+    for layer in scene.layers if o.reveal_when == "after" else []:
         fade = o.fade_seconds if o.reveal == "fade" else 0
         hold = o.hold_seconds
         if n_frames(fade, o.fps) + n_frames(hold, o.fps) == 0:
@@ -673,7 +698,9 @@ def storyboard_toml(scene: Scene, options: Options, steps: Sequence[dict]) -> st
         "#",
         '#   do = "hold"     seconds',
         f'#   do = "sweep"    planes = [first, ..., last] (0..{n[2] - 1} along z; x {n[0]}, y {n[1]}),',
-        '#                   seconds, axis = "x" | "y" | "z"',
+        '#                   seconds, axis = "x" | "y" | "z";  reveal = ["layer", ...] fades',
+        '#                   those layers in while the slice moves, one after another',
+        '#                   (fade = seconds each; default: they share the sweep)',
         '#   do = "view"     view = "session" | "' + '" | "'.join(VIEW_PRESETS) + '" | "TILT,TURN",',
         '#                   seconds (0 = cut), fit = "all" | "tomogram"',
         '#   do = "reveal"   layer, fade, hold, opacity, legend = true | false',
@@ -684,7 +711,7 @@ def storyboard_toml(scene: Scene, options: Options, steps: Sequence[dict]) -> st
         "#",
         '# Any step may have name = "..." to label it in the storyboard listing.',
     ]
-    order = ("do", "name", "layer", "view", "fit", "axis", "planes", "degrees", "run",
+    order = ("do", "name", "layer", "view", "fit", "axis", "planes", "reveal", "degrees", "run",
              "fade", "hold", "opacity", "legend", "seconds")
     for step in steps:
         out += ["", "[[step]]"]
@@ -839,6 +866,17 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
     in_legend = set()
     recording = False
 
+    def legend_entry(layer: Layer, wanted) -> List[str]:
+        """The legend line for ``layer``, the first time it is asked for."""
+        nonlocal y
+        listed = o.legend and (o.legend_filenames or not looks_like_file_name(layer.name))
+        if not (listed if wanted is None else wanted) or layer.spec in in_legend:
+            return []
+        in_legend.add(layer.spec)
+        y -= line
+        return [f"2dlabels text {_quote(layer.name)} color {layer.color} "
+                f"size {label_px} xpos 0.03 ypos {win_y(y):.3f}"]
+
     def emit(name: str, frames: int, cmds: List[str]) -> None:
         nonlocal recording
         if frames == 0 and not recording:
@@ -866,14 +904,36 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
             planes = step["planes"]
             name = f"sweep {axis} {' > '.join(str(p) for p in planes)}"
             sequence = sweep_planes(planes, frames) if frames else [planes[-1]]
+            wanted = step.get("reveal") or []
+            if isinstance(wanted, str):
+                wanted = [wanted]
+            fading = [find_layer(layers, w, n) for w in wanted]
+            if fading:
+                name += f", {len(fading)} layer{'s' if len(fading) > 1 else ''} fading in"
+            # each layer starts an equal share of the sweep after the one before
+            starts = [round(i * frames / len(fading)) for i in range(len(fading))]
+            share = max(1, frames // max(1, len(fading)))
+            fade = share if "fade" not in step else n_frames(step["fade"], o.fps)
             pending = 0
-            for plane in sequence:
+            for f, plane in enumerate(sequence):
+                change = []
                 if current.get(axis) != plane or set(current) != {axis}:
+                    change.append(region_command(tomo, axis, plane))
+                    current = {axis: plane}
+                for layer, start in zip(fading, starts):
+                    length = min(fade, frames - start) if frames else 0
+                    if f == start:  # shown before this frame is drawn
+                        change += alpha_commands(layer, 0.0 if length else layer.opacity)
+                        change.append(f"show {layer.spec} models")
+                        change += legend_entry(layer, step.get("legend"))
+                    if length and start <= f < start + length:
+                        change += alpha_commands(
+                            layer, layer.opacity * smoothstep((f - start + 1) / length))
+                if change:
                     if pending:
                         cmds.append(f"wait {pending}")
                         pending = 0
-                    cmds.append(region_command(tomo, axis, plane))
-                    current = {axis: plane}
+                    cmds += change
                 pending += 1 if frames else 0
             if pending:
                 cmds.append(f"wait {pending}")
@@ -897,13 +957,7 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
             if kind == "reveal":
                 cmds += alpha_commands(layer, 0.0 if fade else top)
                 cmds.append(f"show {layer.spec} models")
-                listed = o.legend and (o.legend_filenames or not looks_like_file_name(layer.name))
-                if step.get("legend", listed) and layer.spec not in in_legend:
-                    in_legend.add(layer.spec)
-                    y -= line
-                    cmds.append(
-                        f"2dlabels text {_quote(layer.name)} color {layer.color} "
-                        f"size {label_px} xpos 0.03 ypos {win_y(y):.3f}")
+                cmds += legend_entry(layer, step.get("legend"))
                 for f in range(1, fade + 1):
                     cmds += alpha_commands(layer, top * smoothstep(f / fade))
                     cmds.append("wait 1")
