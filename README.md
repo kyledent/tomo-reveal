@@ -143,6 +143,28 @@ presentation software. Rendering time grows with the number of pixels times
 the square of `supersample`, so compose with `draft` and render once at the
 final preset.
 
+### A looping animation that fits a file size
+
+A video does not play in a chat, an e-mail or every slide tool; an animated
+PNG, GIF or WebP does, but is far bigger. `shrink` turns a recorded movie
+into the best animation that stays within a size:
+
+```
+tomo-reveal shrink reveal.mp4 -o reveal.png --max-size 1MB       # animated PNG
+tomo-reveal shrink reveal.mp4 -o reveal.gif --max-size 2MB -v    # GIF, listing each try
+tomo-reveal shrink reveal.mp4 -o reveal.webp --max-size 750k
+```
+
+It lowers frame width and frame rate together, from `--max-width`/`--max-fps`
+(640 px, 15 fps) towards `--min-width`/`--min-fps` (160 px, 5 fps), and keeps
+the largest setting whose file fits; five or six trial encodings find it. The
+movie's length and content are not changed, so a short movie comes out larger
+and smoother than a long one: for a given limit, record less. If even the
+smallest setting is too big the file is still written and the command exits
+1. Animated PNG and GIF use one palette of up to `--colors` (256) chosen from
+the movie; WebP is lossy (`--quality`) and about half the size for the same
+frames, but fewer programs show it. Needs ffmpeg.
+
 ### Editing the sequence
 
 The options above are a short way of describing the usual sequence. For
@@ -322,8 +344,9 @@ pip install -e .[test]
 pytest
 ```
 
-The tests cover the storyboard compiler, the view gallery, the command line
-and the volume helpers; they do not start ChimeraX.
+The tests cover the storyboard compiler, the view gallery, the size-fitted
+animations, the command line and the volume helpers; they do not start
+ChimeraX (one test runs ffmpeg, if it is installed).
 
 ## Licence
 

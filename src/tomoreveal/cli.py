@@ -9,6 +9,7 @@
     tomo-reveal split-labels labels.mrc -o masks/
     tomo-reveal phantom -o phantom/
     tomo-reveal sheet reveal.mp4 -o sheet.png
+    tomo-reveal shrink reveal.mp4 -o reveal.png --max-size 1MB
 
 ``movie`` and ``views`` start ChimeraX (headless by default) and need nothing
 but the standard library on this side.
@@ -214,6 +215,32 @@ def cmd_sheet(args) -> int:
     return subprocess.run(command).returncode
 
 
+def cmd_shrink(args) -> int:
+    from . import share
+
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        raise SystemExit("tomo-reveal: shrink needs ffmpeg and ffprobe on PATH")
+    if not os.path.isfile(args.movie):
+        raise SystemExit(f"tomo-reveal: no such movie: {args.movie}")
+    try:
+        limit = share.parse_size(args.max_size)
+        best = share.shrink(
+            args.movie, args.out, limit, format=args.format or "",
+            max_width=args.max_width, min_width=args.min_width, max_fps=args.max_fps,
+            min_fps=args.min_fps, colors=args.colors, quality=args.quality,
+            log=(lambda line: print(line, file=sys.stderr)) if args.verbose else None)
+    except share.ShareError as e:
+        raise SystemExit(f"tomo-reveal: {e}")
+    print(f"{args.out}: {best.size / 1e6:.2f} MB, {best.setting} "
+          f"({len(best.tried)} encodings tried)")
+    if not best.fits:
+        print(f"tomo-reveal: {args.out} is over the {args.max_size} limit even at the smallest "
+              "setting; lower --min-width or --min-fps, use --format webp, or shorten the movie",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_split_labels(args) -> int:
     from .volumes import split_labels
 
@@ -296,6 +323,23 @@ def main(argv=None) -> int:
     c.add_argument("--columns", type=int, default=4)
     c.add_argument("--width", type=int, default=480, help="width of each tile in pixels")
     c.set_defaults(func=cmd_sheet)
+
+    k = sub.add_parser(
+        "shrink", formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        help="looping animation (animated PNG, GIF or WebP) of a movie, fitted to a file size "
+             "by lowering frame size and frame rate together (needs ffmpeg)")
+    k.add_argument("movie")
+    k.add_argument("-o", "--out", required=True, help="animation file: .png (animated PNG), .gif or .webp")
+    k.add_argument("--max-size", default="1MB", help="largest file allowed, e.g. 1MB, 750k, 2.5MiB")
+    k.add_argument("--format", choices=("apng", "gif", "webp"), help="default: from the file suffix")
+    k.add_argument("--max-width", type=int, default=640, help="widest frame tried, in pixels")
+    k.add_argument("--min-width", type=int, default=160, help="narrowest frame tried")
+    k.add_argument("--max-fps", type=float, default=15.0, help="highest frame rate tried")
+    k.add_argument("--min-fps", type=float, default=5.0, help="lowest frame rate tried")
+    k.add_argument("--colors", type=int, default=256, help="palette size for animated PNG and GIF")
+    k.add_argument("--quality", type=int, default=70, help="WebP quality, 0-100")
+    k.add_argument("-v", "--verbose", action="store_true", help="list each encoding tried")
+    k.set_defaults(func=cmd_shrink)
 
     args = parser.parse_args(argv)
     return args.func(args)

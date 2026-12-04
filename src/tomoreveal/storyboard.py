@@ -116,6 +116,14 @@ class Layer:
 class Scene:
     tomogram: Tomogram
     layers: List[Layer] = field(default_factory=list)
+    background: Optional[Tuple[float, float, float]] = None  # the view's r, g, b in 0..1
+
+    def text_color(self) -> str:
+        """White on a dark background, black on a light one (unknown counts as dark)."""
+        if self.background is None:
+            return "white"
+        r, g, b = self.background[:3]
+        return "black" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5 else "white"
 
 
 @dataclass
@@ -742,7 +750,7 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
     if o.title:
         y -= 1.2 * (label_size + 4) / o.height
         setup.append(
-            f"2dlabels text {_quote(o.title)} color white size {title_px} "
+            f"2dlabels text {_quote(o.title)} color {scene.text_color()} size {title_px} "
             f"xpos 0.03 ypos {win_y(y):.3f}"
         )
         y -= 0.4 * line

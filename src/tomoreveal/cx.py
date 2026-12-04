@@ -98,6 +98,19 @@ def _volume_layer(volume, name: Optional[str] = None) -> Layer:
                  opacity=opacity if opacity > 0 else 1.0, volume_style=style)
 
 
+def _is_empty(model) -> bool:
+    """A model with nothing to draw: no volume, no atoms, no triangles anywhere in
+    it.  A plain surface restored from a session is one - sessions do not keep
+    its geometry - and it would only add a legend entry for nothing."""
+    for m in [model] + model.all_models()[1:]:
+        if _is_volume(m) or getattr(m, "num_atoms", 0):
+            return False
+    for d in model.all_drawings():
+        if d.vertices is not None and len(d.vertices):
+            return False
+    return True
+
+
 def _object_layer(model, name: Optional[str] = None) -> Layer:
     kinds = {("volume" if _is_volume(m) else "object") for m in [model] + model.all_models()[1:]}
     kind = "mixed" if len(kinds) > 1 else kinds.pop()
@@ -242,6 +255,9 @@ def inspect_session(session, tomogram=None, layers: Optional[List[dict]] = None,
         for m in top:
             if m is tomo or not (m.display or include_hidden or m in split):
                 continue
+            if m not in split and _is_empty(m):
+                session.logger.info(f"tomoreveal: skipping {_spec(m)} {m.name!r}: nothing to draw")
+                continue
             if m in split:
                 result.extend(_volume_layer(v) for v in split[m])
                 continue
@@ -252,7 +268,8 @@ def inspect_session(session, tomogram=None, layers: Optional[List[dict]] = None,
             result.append(layer)
     if not result:
         raise StoryboardError("nothing to reveal: no displayed models other than the tomogram")
-    return Scene(tomogram=_tomogram(tomo), layers=result)
+    background = tuple(float(c) for c in session.main_view.background_color[:3])
+    return Scene(tomogram=_tomogram(tomo), layers=result, background=background)
 
 
 # ---------------------------------------------------------------------------

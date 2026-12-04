@@ -438,3 +438,14 @@ def test_storyboard_file_keeps_encoding_choices():
     assert (data["width"], data["height"], data["fps"]) == (1920, 1080, 30)
     assert data["bitrate"] == 6000 and data["round_trip"] is True and data["frame_format"] == "png"
     assert "preset" not in data  # written out as the settings it stands for
+
+
+def test_title_contrasts_with_the_background():
+    def title(background):
+        s = scene()
+        s.background = background
+        board = compile_storyboard(s, Options(title="T"), "/tmp/o.mp4")
+        return next(c for c in board.commands() if c.startswith('2dlabels text "T"'))
+
+    assert " color white " in title(None) and " color white " in title((0.0, 0.0, 0.1))
+    assert " color black " in title((1.0, 1.0, 1.0)) and " color black " in title((0.9, 0.9, 0.6))
