@@ -511,7 +511,9 @@ def test_scalebar_is_placed_per_view_and_hidden_while_the_camera_travels():
     record = next(i for i, c in enumerate(cmds) if c.startswith("movie record"))
     fly = next(i for i, c in enumerate(cmds) if re.fullmatch(r"view tomoreveal_view\d+ \d+", c))
     assert place[0] == record - 1  # placed for the opening view, before the first frame
-    assert len(hide) == 1 and hide[0] == fly - 1 and place[1] == fly + 2  # off, fly, wait, on
+    legs = [i for i, c in enumerate(cmds) if re.fullmatch(r"view tomoreveal_view\d+ \d+", c)]
+    # off, then the legs of the fly (each "view" + "wait"), then on again
+    assert len(hide) == 1 and hide[0] == fly - 1 and place[1] == legs[-1] + 2
     none = compile_storyboard(scene(), Options(), "o.mp4").commands()
     assert not any("scalebar" in c for c in none)
     off = compile_storyboard(s, Options(), "o.mp4")  # default: the session's bar is removed
@@ -598,3 +600,24 @@ def test_gradual_fade_slower_retreat_and_overlap():
     body = next(a for a in compile_storyboard(s, long, "o.mp4").acts if "fading in" in a.name).commands
     shows = [i for i, c in enumerate(body) if c.startswith("show ")]
     assert [waited(body[:i]) for i in shows] == [0, 0, 0]
+
+
+def test_fly_goes_through_fitted_intermediate_views():
+    from tomoreveal.storyboard import fly_waypoints
+
+    path = fly_waypoints("top", "low", 30)  # 75 degrees of tilt, 20 of turn: 7 legs of under 12
+    assert len(path) == 7 and path[-1][0] == "low" and sum(f for _, f in path) == 30
+    tilts = [float(v.split(",")[0]) for v, _ in path[:-1]]
+    assert tilts == sorted(tilts) and 0 < tilts[0] < 12 and tilts[-1] < 75
+    assert fly_waypoints("top", "high", 3) == [("10,6.6667", 1), ("20,13.333", 1), ("high", 1)]
+    assert fly_waypoints("session", "low", 30) == [("low", 30)]  # no angles to interpolate from
+    assert fly_waypoints("top", "top", 30) == [("top", 30)] and fly_waypoints("top", "low", 1) == [("low", 1)]
+
+    o = Options().updated(intro_view="top", final_view="low", fly_seconds=2, fps=15)
+    board = compile_storyboard(scene(), o, "o.mp4")
+    fly = next(a for a in board.acts if a.name == "fly to final view")
+    moves = [c for c in fly.commands if c.startswith("view ")]
+    assert len(moves) == 7 and fly.frames == 30 == waited(fly.commands)
+    # every intermediate view is defined, fitted, in the setup
+    for move in moves:
+        assert f"view name {move.split()[1]}" in board.setup

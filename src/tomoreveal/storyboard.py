@@ -19,6 +19,8 @@ The movie has four acts:
 """
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass, field, fields, asdict
 from typing import List, Optional, Sequence, Tuple
 
@@ -406,6 +408,29 @@ def view_angles(view: str) -> Optional[Tuple[float, float]]:
             'or "TILT,TURN" in degrees'
         ) from None
     return tilt, turn
+
+
+def fly_waypoints(start: str, end: str, frames: int, step: float = 12.0) -> List[Tuple[str, int]]:
+    """The camera's path from view ``start`` to view ``end`` over ``frames``,
+    as (view, frames to reach it) pairs ending at ``end``.
+
+    Going straight from one fitted view to another is not enough: both ends
+    fit the frame, but half way round the near edge of the volume swings
+    towards the camera and is cut off by the frame.  So the turn is broken
+    into legs of at most ``step`` degrees through intermediate views, each of
+    which is itself fitted.  A view without angles (the session's own camera)
+    cannot be interpolated and is flown to directly.
+    """
+    a, b = view_angles(start), view_angles(end)
+    if a is None or b is None or frames < 2:
+        return [(end, frames)]
+    legs = max(1, min(frames, math.ceil(max(abs(b[0] - a[0]), abs(b[1] - a[1])) / step)))
+    out = []
+    for i in range(1, legs + 1):
+        t = i / legs
+        view = end if i == legs else f"{a[0] + t * (b[0] - a[0]):.5g},{a[1] + t * (b[1] - a[1]):.5g}"
+        out.append((view, round(i * frames / legs) - round((i - 1) * frames / legs)))
+    return out
 
 
 def view_commands(view: str, axis: str, fit: str, shown: float, name: str) -> List[str]:
@@ -807,10 +832,17 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
             return SESSION_VIEW
         return views.setdefault((view, fit), f"tomoreveal_view{len(views) + 1}")
 
+    paths = {}  # step number -> [(saved view name, frames)] for a camera move
+    at = "session"  # the view the camera is in as the steps go by
     for n, step in enumerate(steps, 1):
         if step["do"] == "view":
             try:
-                view_name(step, n)
+                saved = view_name(step, n)
+                target = str(step.get("view", "session"))
+                frames = n_frames(step.get("seconds", 0), o.fps)
+                path = fly_waypoints(at, target, frames)
+                paths[n] = [(view_name({"view": v}, n), f) for v, f in path[:-1]] + [(saved, path[-1][1])]
+                at = target
             except StoryboardError as e:
                 raise StoryboardError(f"step {n}: {e}") from None
 
@@ -948,7 +980,10 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
             saved = view_name(step, n)
             name = f"view {step.get('view', 'session')}"
             if frames:  # the bar belongs to one view: off while the camera travels
-                cmds += bar_hide + [f"view {saved} {frames}", f"wait {frames}"] + bar_place
+                cmds += bar_hide
+                for leg, leg_frames in paths[n]:
+                    cmds += [f"view {leg} {leg_frames}", f"wait {leg_frames}"]
+                cmds += bar_place
             else:
                 cmds.append(f"view {saved}")
                 if recording:
