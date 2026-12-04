@@ -220,6 +220,25 @@ tomo-reveal movie --session scene.cxs -o reveal.mp4 --intro-view top --final-vie
 tomoreveal ~/reveal.mp4 introView top finalView 40,-35
 ```
 
+#### A gallery of the views
+
+To choose, render every view of your own scene into one captioned image:
+
+```
+tomo-reveal views --session scene.cxs -o views.png
+tomo-reveal views --session scene.cxs -o views.png --view session --view oblique --view 40,-35
+tomoviews ~/views.png views "top oblique 40,-35"          # inside ChimeraX
+```
+
+Each tile shows the scene as the movie ends (every layer displayed, the
+tomogram on its resting plane), framed as the movie frames that view. Without
+`--view` the gallery holds the session's own camera and all nine presets;
+custom `TILT,TURN` views can be added to compare. `--width`/`--height` set the
+tile size (640 x 360), `--columns` the grid, `--fit tomogram` frames the
+volume alone, `--axis` and `--rest-plane` match a movie that slices another
+way, and `--tiles-dir DIR` also keeps the single stills. The camera is put
+back afterwards. No ffmpeg is needed.
+
 A storyboard file can also say what is what, when the automatic choice is not
 the one you want:
 
@@ -303,8 +322,8 @@ pip install -e .[test]
 pytest
 ```
 
-The tests cover the storyboard compiler, the command line and the volume
-helpers; they do not start ChimeraX.
+The tests cover the storyboard compiler, the view gallery, the command line
+and the volume helpers; they do not start ChimeraX.
 
 ## Licence
 

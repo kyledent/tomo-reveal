@@ -53,6 +53,15 @@ def main(session, job):
     for command in job.get("commands") or []:
         run(session, command, log=False)
 
+    if job.get("gallery") is not None:
+        board = cx.make_gallery(
+            session, job["output"], cxc=job.get("cxc"), dry_run=bool(job.get("dry_run")),
+            tomogram=job.get("tomogram_spec"), storyboard=job.get("storyboard"),
+            include_hidden=bool(job.get("include_hidden")), label_names=label_names,
+            **job["gallery"],
+        )
+        print(board.summary(), file=sys.__stdout__, flush=True)
+        return
     board = cx.make_movie(
         session, job["output"], cxc=job.get("cxc"),
         write_storyboard=job.get("write_storyboard"), dry_run=bool(job.get("dry_run")),

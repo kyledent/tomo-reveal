@@ -8,7 +8,8 @@ Import this only inside ChimeraX.  It does three things:
   :class:`~tomoreveal.storyboard.Scene` - which volume is the tomogram, and
   which models are the layers to reveal.
 * :func:`make_movie` compiles the storyboard and runs it.
-* :func:`register_command` adds the ``tomoreveal`` command.
+* :func:`make_gallery` renders one still per camera view and tiles them.
+* :func:`register_command` adds the ``tomoreveal`` and ``tomoviews`` commands.
 
 Nothing here is specific to a dataset: the tomogram is whichever volume holds
 continuous density, and a layer is any other displayed model - a binary mask
@@ -389,8 +390,62 @@ def make_movie(session, output: str, cxc: Optional[str] = None,
     return board
 
 
+def make_gallery(session, output: str, views=None, columns: int = 0,
+                 width: int = 640, height: int = 360, supersample: int = 3,
+                 axis: str = "z", rest_plane: Optional[int] = None, fit: str = "all",
+                 opaque_tomogram: bool = True, label_size: int = 0,
+                 tiles_dir: Optional[str] = None, cxc: Optional[str] = None,
+                 dry_run: bool = False, tomogram=None, layers=None,
+                 storyboard: Optional[str] = None, include_hidden: bool = False,
+                 label_names=None):
+    """Save a gallery of camera views of the open session to the image ``output``.
+
+    ``views`` is a list of ``session``, preset names or ``"TILT,TURN"``; without
+    it the session's own camera and every preset are shown.  ``tiles_dir``
+    keeps the single stills.  A storyboard file contributes only what describes
+    the scene (``tomogram``, ``[[layer]]``).  The camera is put back afterwards.
+    """
+    import tempfile
+
+    from chimerax.core.commands import run
+
+    from . import gallery as g
+
+    output = os.path.abspath(os.path.expanduser(output))
+    g.check_image_name(output)
+    if storyboard:
+        spec = load_storyboard_file(storyboard)
+        tomogram = tomogram or spec.get("tomogram")
+        layers = layers or spec.get("layer") or spec.get("layers")
+        include_hidden = include_hidden or bool(spec.get("include_hidden", False))
+    scene = inspect_session(session, tomogram=tomogram, layers=layers,
+                            include_hidden=include_hidden, label_names=label_names)
+    window = fit_window(session, width, height)
+    with tempfile.TemporaryDirectory(prefix="tomoreveal_views_") as temp:
+        if tiles_dir:
+            tiles_dir = os.path.abspath(os.path.expanduser(tiles_dir))
+            os.makedirs(tiles_dir, exist_ok=True)
+        board = g.compile_gallery(scene, views or g.default_views(), tiles_dir or temp,
+                                  width=width, height=height, supersample=supersample,
+                                  axis=axis, rest_plane=rest_plane, fit=fit,
+                                  opaque_tomogram=opaque_tomogram, window=window)
+        if cxc:
+            with open(os.path.expanduser(cxc), "w") as f:
+                f.write(board.cxc())
+        if dry_run:
+            session.logger.info("tomoreveal views:\n" + board.summary())
+            return board
+        for command in board.commands:
+            if not command.startswith("#"):
+                run(session, command, log=False)
+        size = g.tile_images(board.tiles, output, columns=columns, label_size=label_size)
+    session.logger.info(
+        f"tomoreveal: wrote {output} ({len(board.tiles)} views, {size[0]} x {size[1]})")
+    return board
+
+
 # ---------------------------------------------------------------------------
-# the command
+# the commands
 
 
 def tomoreveal(session, output, tomogram=None, storyboard=None, cxc=None,
@@ -418,12 +473,32 @@ def tomoreveal(session, output, tomogram=None, storyboard=None, cxc=None,
         raise UserError(str(e))
 
 
+def tomoviews(session, output, tomogram=None, views=None, storyboard=None, cxc=None,
+              dry_run=False, include_hidden=False, tiles_dir=None, size=None, **options):
+    """tomoviews gallery.png [views "top oblique 40,-35"] [columns 4] [size 640,360] ..."""
+    if size is not None:
+        options["width"], options["height"] = size
+    if tomogram is not None:
+        if len(tomogram) != 1:
+            raise StoryboardError("tomogram must be exactly one model")
+        tomogram = _spec(tomogram[0])
+    from chimerax.core.errors import UserError
+
+    try:
+        make_gallery(session, output, views=views.replace(";", " ").split() if views else None,
+                     tomogram=tomogram, storyboard=storyboard, cxc=cxc, dry_run=dry_run,
+                     include_hidden=include_hidden, tiles_dir=tiles_dir,
+                     **{k: v for k, v in options.items() if v is not None})
+    except StoryboardError as e:
+        raise UserError(str(e))
+
+
 def register_command(logger) -> None:
     from dataclasses import fields
 
     from chimerax.core.commands import (
         BoolArg, CmdDesc, EnumOf, FloatArg, Int2Arg, IntArg, ModelsArg,
-        OpenFileNameArg, SaveFileNameArg, StringArg, register,
+        OpenFileNameArg, SaveFileNameArg, SaveFolderNameArg, StringArg, register,
     )
     from . import storyboard as sb
 
@@ -454,3 +529,19 @@ def register_command(logger) -> None:
         synopsis="slice through a tomogram, fade in its segmentations, record a movie",
     )
     register("tomoreveal", desc, tomoreveal, logger=logger)
+
+    from .gallery import FITS
+
+    views_desc = CmdDesc(
+        required=[("output", SaveFileNameArg)],
+        keyword=[
+            ("tomogram", ModelsArg), ("views", StringArg), ("columns", IntArg),
+            ("size", Int2Arg), ("supersample", IntArg), ("axis", EnumOf(tuple(sb.AXES))),
+            ("rest_plane", IntArg), ("fit", EnumOf(FITS)), ("opaque_tomogram", BoolArg),
+            ("label_size", IntArg), ("tiles_dir", SaveFolderNameArg),
+            ("storyboard", OpenFileNameArg), ("cxc", SaveFileNameArg),
+            ("dry_run", BoolArg), ("include_hidden", BoolArg),
+        ],
+        synopsis="save a gallery of camera views of a tomogram and its segmentations",
+    )
+    register("tomoviews", views_desc, tomoviews, logger=logger)

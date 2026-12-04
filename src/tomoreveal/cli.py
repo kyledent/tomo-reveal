@@ -5,12 +5,13 @@
     tomo-reveal movie --session scene.cxs -o reveal.mp4
     tomo-reveal movie --tomogram t.mrc --seg membranes=m.mrc --seg ribosomes=r.mrc -o reveal.mp4
     tomo-reveal movie --tomogram t.mrc --labels labels.mrc --label-name 1=membrane -o reveal.mp4
+    tomo-reveal views --session scene.cxs -o views.png
     tomo-reveal split-labels labels.mrc -o masks/
     tomo-reveal phantom -o phantom/
     tomo-reveal sheet reveal.mp4 -o sheet.png
 
-``movie`` starts ChimeraX (headless by default) and needs nothing but the
-standard library on this side.
+``movie`` and ``views`` start ChimeraX (headless by default) and need nothing
+but the standard library on this side.
 """
 from __future__ import annotations
 
@@ -68,19 +69,14 @@ def _parse_label_name(text: str):
     return int(value), name
 
 
-def build_job(args) -> dict:
-    """The JSON job handed to ChimeraX (see ``_cx_job.py``)."""
+def _source_job(args) -> dict:
+    """The part of a job that says what to show: a session, or files to open."""
     if bool(args.session) == bool(args.tomogram):
         raise SystemExit("tomo-reveal: give either --session or --tomogram")
     if args.session and (args.seg or args.labels):
         raise SystemExit("tomo-reveal: --seg/--labels go with --tomogram, not --session")
     if args.tomogram and not (args.seg or args.labels):
         raise SystemExit("tomo-reveal: --tomogram needs at least one --seg or --labels")
-    options = {f.name: getattr(args, f.name) for f in fields(Options)
-               if getattr(args, f.name) is not None}
-    if args.tomogram and not args.storyboard:  # no session, so no camera to keep
-        options.setdefault("intro_view", "top")
-        options.setdefault("final_view", "oblique")
     segs = list(args.seg or [])
     if args.labels:
         segs.append({"path": _abs(args.labels)})
@@ -96,11 +92,42 @@ def build_job(args) -> dict:
         "include_hidden": args.include_hidden,
         "output": _abs(args.output),
         "cxc": _abs(args.emit_cxc),
-        "write_storyboard": _abs(args.write_storyboard),
         "dry_run": args.dry_run,
-        "save_session": _abs(args.save_session),
-        "options": options,
     }
+
+
+def build_job(args) -> dict:
+    """The JSON job handed to ChimeraX (see ``_cx_job.py``) for a movie."""
+    job = _source_job(args)
+    options = {f.name: getattr(args, f.name) for f in fields(Options)
+               if getattr(args, f.name) is not None}
+    if args.tomogram and not args.storyboard:  # no session, so no camera to keep
+        options.setdefault("intro_view", "top")
+        options.setdefault("final_view", "oblique")
+    job.update(write_storyboard=_abs(args.write_storyboard),
+               save_session=_abs(args.save_session), options=options)
+    return job
+
+
+def build_views_job(args) -> dict:
+    """The job for a gallery of camera views."""
+    from .gallery import check_image_name, default_views
+    from .storyboard import StoryboardError, view_angles
+
+    job = _source_job(args)
+    views = list(args.view or default_views(session_camera=bool(args.session)))
+    try:
+        check_image_name(job["output"])
+        for view in views:
+            view_angles(view)
+    except StoryboardError as e:
+        raise SystemExit(f"tomo-reveal: {e}")
+    job["gallery"] = {
+        "views": views, "columns": args.columns, "width": args.width, "height": args.height,
+        "supersample": args.supersample, "axis": args.axis, "rest_plane": args.rest_plane,
+        "fit": args.fit, "label_size": args.label_size, "tiles_dir": _abs(args.tiles_dir),
+    }
+    return job
 
 
 def chimerax_command(chimerax: str, job_path: str, gui: bool) -> list:
@@ -130,7 +157,14 @@ def clean_env(env=None) -> dict:
 
 
 def cmd_movie(args) -> int:
-    job = build_job(args)
+    return _run_job(build_job(args), args)
+
+
+def cmd_views(args) -> int:
+    return _run_job(build_views_job(args), args)
+
+
+def _run_job(job: dict, args) -> int:
     chimerax = args.chimerax or os.environ.get("CHIMERAX") or shutil.which("chimerax") \
         or shutil.which("ChimeraX")
     if not chimerax:
@@ -203,21 +237,7 @@ def main(argv=None) -> int:
 
     m = sub.add_parser("movie", help="record the reveal movie",
                        formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    src = m.add_argument_group("what to show")
-    src.add_argument("--session", help="ChimeraX session (.cxs) holding the tomogram and its segmentations")
-    src.add_argument("--tomogram", help="tomogram volume file (instead of --session)")
-    src.add_argument("--seg", action="append", type=_parse_seg, metavar="NAME=FILE[,color=C][,level=L]",
-                     help="a segmentation: a mask volume, surface or model file; repeat, in reveal order")
-    src.add_argument("--labels", help="label volume: one layer per non-zero value")
-    src.add_argument("--label-name", action="append", type=_parse_label_name, metavar="VALUE=NAME",
-                     help="name for a label value; repeat")
-    src.add_argument("--seg-step", type=int, default=1, help="subsampling step for mask surfaces")
-    src.add_argument("--tomogram-model", metavar="SPEC",
-                     help="model spec of the tomogram, e.g. '#1' (default: the largest density volume)")
-    src.add_argument("--include-hidden", action="store_true",
-                     help="also reveal models that are hidden in the session")
-    src.add_argument("--command", action="append", metavar="CMD",
-                     help="extra ChimeraX command to run before recording; repeat")
+    _add_source_arguments(m)
     out = m.add_argument_group("output")
     out.add_argument("-o", "--output", required=True, help="movie file (.mp4, .webm, .mov, ...)")
     out.add_argument("--storyboard", help="storyboard file (.toml or .json)")
@@ -227,12 +247,36 @@ def main(argv=None) -> int:
     out.add_argument("--emit-cxc", metavar="FILE", help="also write the ChimeraX command script")
     out.add_argument("--save-session", metavar="FILE", help="save the final scene as a session")
     out.add_argument("--dry-run", action="store_true", help="print the storyboard, record nothing")
-    run = m.add_argument_group("running ChimeraX")
-    run.add_argument("--chimerax", help="ChimeraX executable (default: $CHIMERAX, then PATH)")
-    run.add_argument("--gui", action="store_true", help="record in a ChimeraX window instead of headless")
-    run.add_argument("-v", "--verbose", action="store_true")
+    _add_run_arguments(m)
     _add_option_arguments(m)
     m.set_defaults(func=cmd_movie)
+
+    v = sub.add_parser("views", help="gallery of camera views of the finished scene, as one image",
+                       formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    _add_source_arguments(v)
+    out = v.add_argument_group("output")
+    out.add_argument("-o", "--output", required=True, help="gallery image (.png or .jpg)")
+    out.add_argument("--view", action="append", metavar="VIEW",
+                     help="a view to include: session, a preset or TILT,TURN in degrees; repeat "
+                          "(write --view=-10,20 when the tilt is negative). Default: the "
+                          "session's camera, if there is a session, and every preset")
+    out.add_argument("--columns", type=int, default=0, help="tiles per row (0: a near-square grid)")
+    out.add_argument("--width", type=int, default=640, help="width of each tile in pixels")
+    out.add_argument("--height", type=int, default=360, help="height of each tile in pixels")
+    out.add_argument("--supersample", type=int, default=3, help="edge smoothing")
+    out.add_argument("--axis", choices="xyz", default="z", help="the axis the movie slices along")
+    out.add_argument("--rest-plane", type=int, default=None,
+                     help="tomogram plane shown (default: the session's, else the middle)")
+    out.add_argument("--fit", choices=("all", "tomogram"), default="all",
+                     help="frame everything shown, or the tomogram alone")
+    out.add_argument("--label-size", type=int, default=0, help="caption size in pixels (0: automatic)")
+    out.add_argument("--tiles-dir", metavar="DIR", help="also keep the single stills here")
+    out.add_argument("--storyboard", help="storyboard file: only its tomogram and [[layer]] "
+                                          "entries are used")
+    out.add_argument("--emit-cxc", metavar="FILE", help="also write the ChimeraX command script")
+    out.add_argument("--dry-run", action="store_true", help="list the views, render nothing")
+    _add_run_arguments(v)
+    v.set_defaults(func=cmd_views)
 
     s = sub.add_parser("split-labels", help="write one binary mask per class of a label volume")
     s.add_argument("labels")
@@ -255,6 +299,31 @@ def main(argv=None) -> int:
 
     args = parser.parse_args(argv)
     return args.func(args)
+
+
+def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
+    run = parser.add_argument_group("running ChimeraX")
+    run.add_argument("--chimerax", help="ChimeraX executable (default: $CHIMERAX, then PATH)")
+    run.add_argument("--gui", action="store_true", help="render in a ChimeraX window instead of headless")
+    run.add_argument("-v", "--verbose", action="store_true")
+
+
+def _add_source_arguments(m: argparse.ArgumentParser) -> None:
+    src = m.add_argument_group("what to show")
+    src.add_argument("--session", help="ChimeraX session (.cxs) holding the tomogram and its segmentations")
+    src.add_argument("--tomogram", help="tomogram volume file (instead of --session)")
+    src.add_argument("--seg", action="append", type=_parse_seg, metavar="NAME=FILE[,color=C][,level=L]",
+                     help="a segmentation: a mask volume, surface or model file; repeat, in reveal order")
+    src.add_argument("--labels", help="label volume: one layer per non-zero value")
+    src.add_argument("--label-name", action="append", type=_parse_label_name, metavar="VALUE=NAME",
+                     help="name for a label value; repeat")
+    src.add_argument("--seg-step", type=int, default=1, help="subsampling step for mask surfaces")
+    src.add_argument("--tomogram-model", metavar="SPEC",
+                     help="model spec of the tomogram, e.g. '#1' (default: the largest density volume)")
+    src.add_argument("--include-hidden", action="store_true",
+                     help="also reveal models that are hidden in the session")
+    src.add_argument("--command", action="append", metavar="CMD",
+                     help="extra ChimeraX command to run first; repeat")
 
 
 if __name__ == "__main__":
