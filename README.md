@@ -58,8 +58,11 @@ cd /some/directory/with/6GB/free
   machine's data file systems are visible; `CHIMERAX_BIND=/a,/b` adds more. If
   the window fails with `Could not initialize GLX`, set `CHIMERAX_NV=0` or
   `CHIMERAX_NV=1` in front of the command (whether to use the NVIDIA driver).
-- `--build-dir DIR` puts the image build's scratch files on another disk; a
-  local disk is much faster than a network file system. `--help` lists the rest.
+- The image must be built on a local disk: network file systems (GPFS, NFS,
+  Lustre) refuse the file attributes the build sets, and it fails with
+  `lsetxattr: invalid argument`. When the install directory is on one, the
+  script builds in a local directory it finds (`/scratch/<you>`, `/scratch`,
+  `/tmp`, ...); `--build-dir DIR` names one yourself. `--help` lists the rest.
 
 Tested on Ubuntu 22.04 from the Ubuntu 22.04 package: the unpack, and the
 container build and a windowed run on an Intel-driven display. Not tested: the

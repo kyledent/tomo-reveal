@@ -54,9 +54,11 @@ Usage: install_chimerax.sh [options]
   --package FILE      use this downloaded .deb or .rpm instead of downloading
   --accept-license    you have read and accept the UCSF ChimeraX Non-Commercial
                       Software License; needed for the script to download
-  --build-dir DIR     scratch space for the container build (default:
-                      <prefix>/.build).  Must allow programs to run from it;
-                      a local disk is much faster than a network file system.
+  --build-dir DIR     scratch space for the container build.  It must be on
+                      a local disk and allow programs to run from it.
+                      Default: <prefix>/.build, or, when the prefix is on a
+                      network file system, a local directory the script finds
+                      (/scratch/<you>, /scratch, /tmp, /var/tmp, /dev/shm).
   --base-image IMG    container base (default: ${BASE_IMAGE})
   --no-test           do not start ChimeraX once at the end
   -h, --help          this text
@@ -155,6 +157,38 @@ case "${PREFIX}/" in
 esac
 [ -e "${PREFIX}/bin/chimerax" ] && die "${PREFIX}/bin/chimerax already exists. Choose another --prefix, or move the old install away first."
 
+# The container build unpacks a system image, which network file systems
+# (GPFS, NFS, Lustre, ...) refuse: they cannot store the file attributes it
+# sets.  When the prefix is on one, find a local directory for the build.
+is_network_fs() {
+    case "$(stat -f -c %T "$1" 2>/dev/null)" in
+        gpfs|nfs*|lustre|cifs|smb*|fuse*|beegfs|ceph|afs|panfs|pvfs2|9p) return 0 ;;
+    esac
+    return 1
+}
+usable_build_parent() {  # local, writable, programs may run from it, 6 GB free
+    local d="$1" probe free
+    [ -d "${d}" ] && [ -w "${d}" ] || return 1
+    is_network_fs "${d}" && return 1
+    free="$(df -Pk "${d}" 2>/dev/null | awk 'NR==2 {print $4}')"
+    [ "${free:-0}" -ge 6000000 ] || return 1
+    probe="${d}/.install_chimerax_probe.$$"
+    printf '#!/bin/sh\nexit 0\n' > "${probe}" 2>/dev/null && chmod +x "${probe}" || return 1
+    if "${probe}" 2>/dev/null; then rm -f "${probe}"; return 0; fi
+    rm -f "${probe}"; return 1
+}
+BUILD_DIR_PICKED=0
+if [ -z "${BUILD_DIR}" ] && [ "${METHOD}" = "container" ] && is_network_fs "${PREFIX}"; then
+    me="$(id -un)"
+    for cand in "/scratch/${me}" /scratch "/tmp/${me}" /tmp /var/tmp /dev/shm; do
+        if usable_build_parent "${cand}"; then
+            BUILD_DIR="${cand}/chimerax-build-${me}"
+            BUILD_DIR_PICKED=1
+            break
+        fi
+    done
+    [ -n "${BUILD_DIR}" ] || die "${PREFIX} is on a network file system ($(stat -f -c %T "${PREFIX}")), where the container image cannot be built, and no local directory with 6 GB free that allows programs to run was found. Pass --build-dir with one."
+fi
 BUILD_DIR="${BUILD_DIR:-${PREFIX}/.build}"
 mkdir -p "${BUILD_DIR}/tmp" "${PREFIX}/download" "${PREFIX}/bin" "${PREFIX}/userdata"
 BUILD_DIR="$(cd "${BUILD_DIR}" && pwd -P)"
@@ -164,6 +198,9 @@ export XDG_CACHE_HOME="${BUILD_DIR}/xdg-cache" XDG_CONFIG_HOME="${BUILD_DIR}/xdg
 
 say "ChimeraX ${VERSION}: ${METHOD} install (${FLAVOUR} package) into ${PREFIX}"
 say "system: ${OS_ID:-unknown} ${OS_VER:-} glibc ${GLIBC:-unknown}"
+if [ "${BUILD_DIR_PICKED}" = "1" ]; then
+    say "the prefix is on a network file system; building in ${BUILD_DIR} instead"
+fi
 
 # ----------------------------------------------------------------- the package
 sha_expected() {  # the sha256 the release list gives for ${REMOTE}, or nothing
@@ -418,7 +455,7 @@ EOF
     say "building the container image with $(basename "${RUNTIME}") (several minutes)"
     say "  build directory: ${BUILD_DIR}"
     if ! "${RUNTIME}" build --fakeroot "${sif}.part" "${def}"; then
-        die "the image build failed (output above). Things to check: the machine can reach Docker Hub; ${BUILD_DIR} has about 5 GB free and is on a local disk; apptainer allows --fakeroot for you."
+        die "the image build failed (output above). Things to check: the machine can reach Docker Hub; ${BUILD_DIR} has about 5 GB free; apptainer allows --fakeroot for you. An error mentioning 'lsetxattr' or 'xattr' means ${BUILD_DIR} is on a file system that cannot hold the image while it is built: pass --build-dir with a directory on a local disk."
     fi
     mv "${sif}.part" "${sif}"
     write_launcher container "$(basename "${sif}")"
