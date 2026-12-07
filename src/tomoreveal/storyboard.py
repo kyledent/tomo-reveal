@@ -98,6 +98,15 @@ class Tomogram:
     region: Optional[Tuple[int, int, int, int, int, int]] = None
     rest_plane: Optional[int] = None  # plane shown in the session, if a single plane
     voxel: Optional[float] = None  # voxel size in scene units; exactly 1 means uncalibrated
+    #: How the session draws the image, when known (see :func:`opaque_look`):
+    #: ``[(value, brightness), ...]`` and one ``(r, g, b[, a])`` in 0..1 per level.
+    image_levels: Optional[List[Tuple[float, float]]] = None
+    image_colors: Optional[List[Tuple[float, ...]]] = None
+    color_mode: str = ""  # ChimeraX colorMode, e.g. "auto8"
+    transparency_depth: float = 0.5
+    dim_transparent_voxels: bool = True
+    brightness: float = 1.0
+    data_min: Optional[float] = None
 
     def full_region(self) -> Tuple[int, int, int, int, int, int]:
         if self.region is not None:
@@ -469,6 +478,64 @@ def region_command(tomo: Tomogram, axis: str, plane: int) -> str:
     a = AXES.index(axis)
     lo[a] = hi[a] = plane
     return f"volume {tomo.spec} region {','.join(str(v) for v in lo + hi)}"
+
+
+def _hex01(rgb) -> str:
+    return "#%02x%02x%02x" % tuple(min(255, max(0, round(255 * float(c)))) for c in rgb[:3])
+
+
+def opaque_look(tomo: Tomogram, background, samples: int = 8) -> Optional[Tuple[str, str]]:
+    """Options for ``volume`` that draw the image opaque yet looking as the
+    session shows it, and the options that put the session's look back.
+
+    ChimeraX's default image mode is translucent: a voxel's opacity rises with
+    its brightness, so a single plane lets the background through and reads
+    much lighter than its colours say (a dim grey plane over white is light
+    grey).  Drawn opaque with the same levels, the plane turns dark.  This
+    works out the colour each data value ends up with over ``background`` and
+    writes it as an opaque colour ramp.
+
+    For one plane, ChimeraX gives a voxel of brightness ``b`` the opacity
+    ``1 - (1 - b) ** (1 / transparency_depth)``.  Returns ``None`` when the
+    session's look is unknown or is already opaque.
+    """
+    if not tomo.image_levels or not tomo.image_colors or background is None:
+        return None
+    if len(tomo.image_levels) != len(tomo.image_colors):
+        return None
+    if not tomo.color_mode.startswith("auto"):
+        return None  # opaque, or a mode whose blending is not modelled here
+    bg = [float(c) for c in background[:3]]
+    pairs = sorted(zip(tomo.image_levels, tomo.image_colors), key=lambda lc: lc[0][0])
+    depth = tomo.transparency_depth
+
+    def shown(brightness, color):
+        alpha0 = min(1.0, max(0.0, brightness * (color[3] if len(color) > 3 else 1.0)))
+        alpha = 1.0 if depth <= 0 or alpha0 >= 1 else 1.0 - (1.0 - alpha0) ** (1.0 / depth)
+        out = []
+        for c, b in zip(color[:3], bg):
+            lit = float(c) * brightness * tomo.brightness
+            out.append(min(1.0, (alpha * lit if tomo.dim_transparent_voxels else lit) + (1.0 - alpha) * b))
+        return out
+
+    ramp = []  # (value, colour), ascending
+    for ((v0, b0), c0), ((v1, b1), c1) in zip(pairs, pairs[1:]):
+        for k in range(samples):
+            t = k / samples
+            color = [x + t * (y - x) for x, y in zip(c0, c1)]
+            ramp.append((v0 + t * (v1 - v0), shown(b0 + t * (b1 - b0), color)))
+    (v_last, b_last), c_last = pairs[-1]
+    ramp.append((v_last, shown(b_last, c_last)))
+    # Below the lowest level the session shows nothing, so the background.
+    v_low = pairs[0][0][0]
+    span = (v_last - v_low) or 1.0
+    far = min(v_low - span, (tomo.data_min if tomo.data_min is not None else v_low) - span)
+    ramp = [(far, bg), (v_low - 1e-4 * span, bg)] + ramp
+    look = "colorMode opaque8 brightness 1 " + " ".join(
+        f"level {v:.9g},1 color {_hex01(c)}" for v, c in ramp)
+    restore = f"colorMode {tomo.color_mode} brightness {tomo.brightness:g} " + " ".join(
+        f"level {v:.9g},{b:.6g} color {_hex01(c)}" for (v, b), c in zip(tomo.image_levels, tomo.image_colors))
+    return look, restore
 
 
 def alpha_commands(layer: Layer, alpha: float) -> List[str]:
@@ -847,13 +914,14 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
                 raise StoryboardError(f"step {n}: {e}") from None
 
     # ---- setup: remember the session's look, define the views, strip the scene back
+    look = opaque_look(tomo, scene.background) if o.opaque_tomogram else None
     setup = [
         "# --- setup",
         f"windowsize {win_w} {win_h}" if same_window
         else f"# compiled for a {win_w} x {win_h} graphics window",
         f"view name {SESSION_VIEW}",
         f"volume {tomo.spec} show style image maximumIntensityProjection false"
-        + (" colorMode opaque8" if o.opaque_tomogram else ""),
+        + (" " + (look[0] if look else "colorMode opaque8") if o.opaque_tomogram else ""),
     ]
     # Views are fitted to the whole swept box, not to one plane of it: in a
     # perspective view the planes nearer the camera would overflow the frame.
@@ -1043,6 +1111,6 @@ def compile_storyboard(scene: Scene, options: Options, output: str,
         + (f"bitrate {o.bitrate}" if o.bitrate else f"quality {o.quality}")
         + (" roundTrip true" if o.round_trip else "") + " wait true",
         f"view {SESSION_VIEW}",
-    ] + ([SCALEBAR_SHOW] if bar_put_away else [])
+    ] + ([f"volume {tomo.spec} {look[1]}"] if look else []) + ([SCALEBAR_SHOW] if bar_put_away else [])
     return Storyboard(setup=setup, acts=acts, finish=finish, fps=o.fps,
                       steps=steps, scene=scene, options=o)

@@ -140,8 +140,21 @@ def _tomogram(volume) -> Tomogram:
     planes = [a for a in range(3) if ijk_min[a] == ijk_max[a]]
     if len(planes) == 1:
         rest = int(ijk_min[planes[0]])
+    look = {}
+    try:  # how the session draws the image, so an opaque plane can match it
+        options = volume.rendering_options
+        look = dict(
+            image_levels=[(float(v), float(b)) for v, b in volume.image_levels],
+            image_colors=[tuple(float(c) for c in rgba) for rgba in volume.image_colors],
+            color_mode=str(options.color_mode),
+            transparency_depth=float(volume.transparency_depth),
+            dim_transparent_voxels=bool(options.dim_transparent_voxels),
+            brightness=float(volume.image_brightness_factor),
+        )
+    except Exception:
+        look = {}
     return Tomogram(spec=_spec(volume), size=tuple(int(n) for n in volume.data.size),
-                    region=region, rest_plane=rest, voxel=float(volume.data.step[0]))
+                    region=region, rest_plane=rest, voxel=float(volume.data.step[0]), **look)
 
 
 SCALEBAR_LABEL = "tomoreveal_scalebar"
@@ -483,6 +496,9 @@ def make_movie(session, output: str, cxc: Optional[str] = None,
     if dry_run:
         return board
 
+    frames_dir = board.options.frames_dir if board.options else kw.get("frames_dir")
+    if frames_dir:  # ChimeraX refuses a frames directory that does not exist
+        os.makedirs(os.path.expanduser(frames_dir), exist_ok=True)
     before = set(session.models.list())
     try:
         for command in board.commands():

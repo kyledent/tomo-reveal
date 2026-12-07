@@ -211,7 +211,7 @@ Later sources override earlier ones: defaults, then the file, then the command.
 | `title`, `legend`, `label_size` | none, on, height / 30 | The caption and the per-layer legend; `label_size` is the text height in movie pixels. |
 | `legend_filenames` | off | A layer still named after its file (`membranes.mrc`) gets no legend entry; turn this on to list those too. Rename the model, or give the layer a `name`, to have it listed under a proper name. |
 | `scalebar`, `scalebar_label`, `scalebar_color` | `none`, the length, `white` | No scale bar by default: one that the session has is hidden for the recording and shown again afterwards. `auto` keeps the session's own bar; a number is a length in scene units. Either way the bar is put in the bottom right corner of the tomogram, with its length in bold above it. The label is the length in nm, Å or µm, or in `px` when the volume's voxel size is exactly 1 (not calibrated): give `scalebar_label "100 nm"` to say what it really is, or `none` for a bare bar. |
-| `opaque_tomogram` | on | Draws the slice opaque, so a fading layer blends over it rather than hiding it. |
+| `opaque_tomogram` | on | Draws the slice opaque, so a fading layer blends over it rather than hiding it. The slice keeps the greys the session shows: ChimeraX normally draws it translucent over the background, and the tool works out the resulting colours from the session's levels and puts the session's own settings back afterwards. |
 
 ### Quality and encoding
 
@@ -427,13 +427,90 @@ a movie wider than the window its top and bottom edges are cut: give the
 window roughly the movie's shape, or leave `size` out to record the window
 as it is.
 
+### Recording without a display
+
+On a machine reached over `ssh`, in a batch job, or anywhere else with no
+desktop, ChimeraX cannot open a window (`could not connect to display`).
+Start it with `--offscreen` and give the whole job in `--cmd`; it renders in
+software, records, and exits. Nothing here needs a graphics card.
+
+**A session you already have.** Open it, load the command, record, exit:
+
+```
+chimerax --offscreen --cmd "open scene.cxs; \
+    open /path/to/tomo-reveal/chimerax/tomoreveal_cmd.py; \
+    tomoreveal reveal.mp4 preset hd framesDir frames; \
+    exit"
+```
+
+Every `tomoreveal` option works as it does in a window. The trailing `exit`
+matters: without it ChimeraX stays running after the movie is written.
+
+**Look at the plan before a long run.** `dryRun true` prints the sequence and
+records nothing; it takes as long as opening the session:
+
+```
+chimerax --offscreen --cmd "open scene.cxs; \
+    open /path/to/tomo-reveal/chimerax/tomoreveal_cmd.py; \
+    tomoreveal reveal.mp4 preset hd dryRun true; exit"
+```
+
+**A fast draft first.** Software rendering is slow, and slowest while large
+surfaces are on screen. `preset draft` (640 x 360) shows the timing and
+framing in a fraction of the time of `preset hd`; change only that word for
+the final run.
+
+**Several models are volumes of the same size.** Name the tomogram by its
+model number, as in a window: `tomoreveal reveal.mp4 tomogram #11 ...`
+(`--tomogram-model '#11'` for the command line tool below).
+
+**The same thing from the command line tool.** `tomo-reveal movie` starts
+ChimeraX off screen itself, so with the package installed (`pip install -e .`)
+these need no `--cmd`:
+
+```
+tomo-reveal movie --session scene.cxs -o reveal.mp4 --preset hd
+tomo-reveal movie --tomogram tomo.mrc --seg Membranes=membranes.mrc -o reveal.mp4
+tomo-reveal views --session scene.cxs -o views.png      # the camera gallery
+```
+
+**In a batch job.** The same command is the job's body. Give the frames a
+directory with room (see *Disk space while recording*) and check the exit
+status, which is not zero when a command fails:
+
+```
+#!/bin/bash
+set -e
+chimerax --offscreen --cmd "open scene.cxs; \
+    open /path/to/tomo-reveal/chimerax/tomoreveal_cmd.py; \
+    tomoreveal reveal.mp4 preset hd framesDir /local/scratch/frames; exit"
+test -s reveal.mp4
+```
+
+**With a ChimeraX installed by `tools/install_chimerax.sh`.** Use its
+launcher in place of `chimerax`; the container needs no display either:
+
+```
+/path/to/chimerax-1.12/bin/chimerax --offscreen --cmd "open scene.cxs; ...; exit"
+```
+
+Things that differ from a window:
+
+- Errors are printed in the terminal instead of the Log panel.
+- A session whose volume files have moved opens without those models
+  (`Error opening map ... No such file`) and `tomoreveal` then finds no
+  tomogram. ChimeraX also looks for the files beside the session file, so
+  keeping them in the session's directory is enough.
+- The movie's size comes from `preset` or `size`; there is no window to match.
+
 ## Disk space while recording
 
 ChimeraX writes every frame as an uncompressed image before encoding: about
 2.7 MB per 1280×720 frame and 6 MB per 1920×1080 frame, so a 30 s movie needs
 2 to 5 GB. They go to the system temp directory and are removed after
 encoding. Point them elsewhere with `--frames-dir DIR` (`framesDir DIR`) or by
-setting `TMPDIR` before starting ChimeraX.
+setting `TMPDIR` before starting ChimeraX. The directory is created if it
+does not exist.
 
 ## The scale bar
 

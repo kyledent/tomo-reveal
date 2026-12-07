@@ -25,6 +25,7 @@ from .storyboard import (
     StoryboardError,
     _quote,
     _sweep_range,
+    opaque_look,
     region_command,
     scalebar_commands,
     view_angles,
@@ -111,6 +112,7 @@ def compile_gallery(scene: Scene, views: Sequence[str], tiles_dir: str,
         raise StoryboardError(f"bad window size {win_w}x{win_h}")
     shown = (win_w / win_h) / (width / height)
 
+    look = opaque_look(tomo, scene.background) if opaque_tomogram else None
     out = Gallery()
     cmds = out.commands
     cmds += [
@@ -119,7 +121,7 @@ def compile_gallery(scene: Scene, views: Sequence[str], tiles_dir: str,
         else f"# compiled for a {win_w} x {win_h} graphics window",
         f"view name {SESSION_VIEW}",
         f"volume {tomo.spec} show style image maximumIntensityProjection false"
-        + (" colorMode opaque8" if opaque_tomogram else ""),
+        + (" " + (look[0] if look else "colorMode opaque8") if opaque_tomogram else ""),
     ]
     for layer in scene.layers:
         if layer.recolor:
@@ -154,7 +156,8 @@ def compile_gallery(scene: Scene, views: Sequence[str], tiles_dir: str,
         cmds.append(f"save {_quote(path)} width {width} height {height} "
                     f"supersample {supersample} transparentBackground false")
         out.tiles.append((view, path))
-    cmds += ["# --- finish", f"view {SESSION_VIEW}"] + ([SCALEBAR_SHOW] if put_away else [])
+    cmds += ["# --- finish", f"view {SESSION_VIEW}"] \
+        + ([f"volume {tomo.spec} {look[1]}"] if look else []) + ([SCALEBAR_SHOW] if put_away else [])
     return out
 
 

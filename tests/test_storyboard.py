@@ -621,3 +621,40 @@ def test_fly_goes_through_fitted_intermediate_views():
     # every intermediate view is defined, fitted, in the setup
     for move in moves:
         assert f"view name {move.split()[1]}" in board.setup
+
+
+# ---- the opaque tomogram keeps the session's look
+
+def _session_tomogram(**kw):
+    from tomoreveal.storyboard import Tomogram
+    base = dict(spec="#1", size=(64, 64, 32), image_levels=[(1.0, 0.0), (-3.0, 1.0)],
+                image_colors=[(0.5, 0.5, 0.5, 1.0)] * 2, color_mode="auto8")
+    base.update(kw)
+    return Tomogram(**base)
+
+
+def test_opaque_look_blends_the_background_in():
+    from tomoreveal.storyboard import opaque_look
+    look, restore = opaque_look(_session_tomogram(), (1.0, 1.0, 1.0))
+    assert look.startswith("colorMode opaque8 brightness 1 level ")
+    # brightness 0 lets the white background through; brightness 1 is the plain colour
+    assert look.endswith("level 1,1 color #ffffff")
+    assert "level -3,1 color #808080" in look
+    # half brightness: opacity 1 - 0.5**2 = 0.75, so 0.75 * 0.25 + 0.25 * 1 = 0.4375
+    assert "level -1,1 color #707070" in look
+    # nothing is drawn below the lowest level, so the background shows there too
+    assert look.split(" level ")[1].endswith("color #ffffff")
+    assert restore == "colorMode auto8 brightness 1 level 1,0 color #808080 level -3,1 color #808080"
+
+
+def test_opaque_look_follows_a_dark_background():
+    from tomoreveal.storyboard import opaque_look
+    look, _ = opaque_look(_session_tomogram(), (0.0, 0.0, 0.0))
+    assert look.endswith("level 1,1 color #000000")
+
+
+def test_opaque_look_is_skipped_when_the_look_is_unknown_or_opaque():
+    from tomoreveal.storyboard import Tomogram, opaque_look
+    assert opaque_look(Tomogram(spec="#1", size=(8, 8, 8)), (1, 1, 1)) is None
+    assert opaque_look(_session_tomogram(color_mode="opaque8"), (1, 1, 1)) is None
+    assert opaque_look(_session_tomogram(), None) is None
