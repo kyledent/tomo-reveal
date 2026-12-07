@@ -27,6 +27,45 @@ pip install -e .            # the tomo-reveal command
 pip install -e .[volumes]   # plus split-labels and phantom
 ```
 
+### ChimeraX 1.12 without administrator rights
+
+A session saved by ChimeraX 1.12 does not open in older releases. If your
+system only offers an older one, `tools/install_chimerax.sh` installs 1.12 for
+you alone, into one directory, without root and without using the home
+directory for settings or cache:
+
+```
+cd /some/directory/with/6GB/free
+/path/to/tomo-reveal/tools/install_chimerax.sh --accept-license
+./chimerax-1.12/bin/chimerax
+```
+
+- ChimeraX 1.12 is published as `.deb` (Ubuntu 22.04, 24.04), `.rpm` (RHEL,
+  Rocky, Alma 9 and 10) and flatpak only: there is no generic Linux archive and
+  no RHEL 8 build. On Ubuntu 22.04/24.04 and RHEL-like 9/10 the script unpacks
+  the package into the directory. On any other Linux, RHEL 8 included, it
+  builds an Apptainer image (Ubuntu 22.04 with ChimeraX inside) in the
+  directory; that needs `apptainer` or `singularity` and access to Docker Hub.
+- `--accept-license` states that you have read and accept the UCSF ChimeraX
+  Non-Commercial Software License (non-commercial use only); the script then
+  submits the download form for you. Without it the script prints the licence
+  address and stops. Or download the package in a browser and pass
+  `--package FILE`; for the container that is the Ubuntu 22.04 `.deb`.
+- Settings, cache and bundles go to `chimerax-1.12/userdata`
+  (`CHIMERAX_USERDIR` moves them). ChimeraX itself still caches files fetched
+  from databases in `~/Downloads/ChimeraX`.
+- In the container, the home directory, the current directory and the
+  machine's data file systems are visible; `CHIMERAX_BIND=/a,/b` adds more. If
+  the window fails with `Could not initialize GLX`, set `CHIMERAX_NV=0` or
+  `CHIMERAX_NV=1` in front of the command (whether to use the NVIDIA driver).
+- `--build-dir DIR` puts the image build's scratch files on another disk; a
+  local disk is much faster than a network file system. `--help` lists the rest.
+
+Tested on Ubuntu 22.04 from the Ubuntu 22.04 package: the unpack, and the
+container build and a windowed run on an Intel-driven display. Not tested: the
+automatic download, an `.rpm` unpack, RHEL 8, an NVIDIA-driven display in the
+container, remote desktops.
+
 ## Quick start: a movie from your own session
 
 Nothing to install beyond ChimeraX. Get the code, open your session, and type
